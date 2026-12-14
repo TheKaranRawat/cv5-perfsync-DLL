@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -451,18 +451,18 @@ int CvArmyAI::GetUnitsOfType(MultiunitPositionTypes ePosition) const
 {
 	int iRtnValue = 0;
 
-	for(unsigned int iI = 0; iI < m_FormationEntries.size(); iI++)
+	for (unsigned int iI = 0; iI < m_FormationEntries.size(); iI++)
 	{
-		if(m_FormationEntries[iI].m_iUnitID != ARMY_NO_UNIT)
+		if (m_FormationEntries[iI].m_iUnitID != ARMY_NO_UNIT)
 		{
-			CvUnit* pUnit = GET_PLAYER(m_eOwner).getUnit(m_FormationEntries[iI].m_iUnitID);
-			if(pUnit->getMoves() > 0)
+			CvUnit *pUnit = GET_PLAYER(m_eOwner).getUnit(m_FormationEntries[iI].m_iUnitID);
+			if (pUnit != NULL && pUnit->getMoves() > 0)
 			{
-				CvMultiUnitFormationInfo* thisFormation = GC.getMultiUnitFormationInfo(m_iFormationIndex);
-				if(thisFormation)
+				CvMultiUnitFormationInfo *thisFormation = GC.getMultiUnitFormationInfo(m_iFormationIndex);
+				if (thisFormation)
 				{
-					const CvFormationSlotEntry& thisSlotEntry = thisFormation->getFormationSlotEntry(iI);
-					if(thisSlotEntry.m_ePositionType == ePosition)
+					const CvFormationSlotEntry &thisSlotEntry = thisFormation->getFormationSlotEntry(iI);
+					if (thisSlotEntry.m_ePositionType == ePosition)
 					{
 						iRtnValue++;
 					}

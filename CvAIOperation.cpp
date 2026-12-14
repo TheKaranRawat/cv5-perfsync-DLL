@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -1108,27 +1108,45 @@ bool CvAIOperation::HasOneMoreSlotToFill() const
 
 bool CvAIOperation::BuyFinalUnit()
 {
-	CvCity* pCity = GetOperationStartCity();
+	CvCity *pCity = GetOperationStartCity();
 
-	if(!m_viListOfUnitsWeStillNeedToBuild.empty() && pCity != NULL && pCity->getOwner() == m_eOwner)
+	if (!m_viListOfUnitsWeStillNeedToBuild.empty() && pCity != NULL && pCity->getOwner() == m_eOwner)
 	{
 		OperationSlot thisSlot = m_viListOfUnitsWeStillNeedToBuild.back();
-		CvArmyAI* pArmy = GET_PLAYER(m_eOwner).getArmyAI(thisSlot.m_iArmyID);
-		CvMultiUnitFormationInfo* thisFormation = GC.getMultiUnitFormationInfo(pArmy->GetFormationIndex());
-		const CvFormationSlotEntry& thisSlotEntry = thisFormation->getFormationSlotEntry(thisSlot.m_iSlotID);
+		CvArmyAI *pArmy = GET_PLAYER(m_eOwner).getArmyAI(thisSlot.m_iArmyID);
+		FAssert(pArmy != NULL);
+		if (pArmy == NULL)
+		{
+			return false;
+		}
 
-		CvUnit* pUnit = GET_PLAYER(m_eOwner).GetMilitaryAI()->BuyEmergencyUnit((UnitAITypes)thisSlotEntry.m_primaryUnitType, pCity);
-		if(pUnit != NULL)
+		CvMultiUnitFormationInfo *thisFormation = GC.getMultiUnitFormationInfo(pArmy->GetFormationIndex());
+		FAssert(thisFormation != NULL);
+		if (thisFormation == NULL)
+		{
+			return false;
+		}
+
+		// the slot ID must be valid before we take a reference to the entry
+		if (thisSlot.m_iSlotID < 0 || thisSlot.m_iSlotID >= thisFormation->getNumFormationSlotEntries())
+		{
+			FAssert(false);
+			return false;
+		}
+		const CvFormationSlotEntry &thisSlotEntry = thisFormation->getFormationSlotEntry(thisSlot.m_iSlotID);
+
+		CvUnit *pUnit = GET_PLAYER(m_eOwner).GetMilitaryAI()->BuyEmergencyUnit((UnitAITypes)thisSlotEntry.m_primaryUnitType, pCity);
+		if (pUnit != NULL)
 		{
 			pArmy->AddUnit(pUnit->GetID(), thisSlot.m_iSlotID);
 			m_viListOfUnitsWeStillNeedToBuild.pop_back();
 			if (m_viListOfUnitsWeStillNeedToBuild.size() == 0 && m_viListOfUnitsCitiesHaveCommittedToBuild.size() == 0 && m_eCurrentState == AI_OPERATION_STATE_RECRUITING_UNITS)
 			{
 				m_eCurrentState = AI_OPERATION_STATE_GATHERING_FORCES;
-				for(unsigned int uiI = 0; uiI < m_viArmyIDs.size(); uiI++)
+				for (unsigned int uiI = 0; uiI < m_viArmyIDs.size(); uiI++)
 				{
-					CvArmyAI* pThisArmy = GET_PLAYER(m_eOwner).getArmyAI(m_viArmyIDs[uiI]);
-					if(pThisArmy)
+					CvArmyAI *pThisArmy = GET_PLAYER(m_eOwner).getArmyAI(m_viArmyIDs[uiI]);
+					if (pThisArmy)
 					{
 						pThisArmy->SetArmyAIState(ARMYAISTATE_WAITING_FOR_UNITS_TO_CATCH_UP);
 					}
