@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -11420,7 +11420,16 @@ int CvLuaPlayer::lGetOpinionTable(lua_State* L)
 			strOutput.insert(0, strFullPositiveColor);
 		}
 #if defined(MOD_DIPLOMACY_CIV4_FEATURES) || defined(MOD_DIPLOMACY_BY_NUMBERS)
-		if((MOD_DIPLOMACY_CIV4_FEATURES && GC.getGame().isOption(GAMEOPTION_ADVANCED_DIPLOMACY)) || MOD_DIPLOMACY_BY_NUMBERS)
+		if (
+#if defined(MOD_DIPLOMACY_CIV4_FEATURES)
+			(MOD_DIPLOMACY_CIV4_FEATURES && GC.getGame().isOption(GAMEOPTION_ADVANCED_DIPLOMACY))
+#else
+			false
+#endif
+#if defined(MOD_DIPLOMACY_BY_NUMBERS)
+			|| MOD_DIPLOMACY_BY_NUMBERS
+#endif
+		)
 		{
 			CvString strTemp;
 			// Reverse the value of the opinion so as to not confuse players

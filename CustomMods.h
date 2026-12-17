@@ -62,7 +62,7 @@
 
 // Comment out this line to remove minidumps - see http://forums.civfanatics.com/showthread.php?t=498919
 // If minidumps are enabled, do NOT set GenerateDebugInfo=No (Props -> Config Props -> Linker -> Debugging)
-#define MOD_DEBUG_MINIDUMP
+// #define MOD_DEBUG_MINIDUMP
 
 
 // Comment these lines out to remove the associated code from the DLL,
@@ -217,7 +217,7 @@
 // Changes for the City State Diplomacy mod by Gazebo - AFFECTS SAVE GAME DATA FORMAT (v82)
 #define MOD_DIPLOMACY_CITYSTATES                    gCustomMods.isDIPLOMACY_CITYSTATES()
 // Changes for the CivIV Diplomacy Features mod (v11.04) by Putmalk - AFFECTS SAVE GAME DATA FORMAT (v76)
-#define MOD_DIPLOMACY_CIV4_FEATURES                 gCustomMods.isDIPLOMACY_CIV4_FEATURES()
+// #define MOD_DIPLOMACY_CIV4_FEATURES                 gCustomMods.isDIPLOMACY_CIV4_FEATURES()
 
 // Permits units to earn GG/GA points from killing barbarians (v83)
 #define MOD_TRAITS_GG_FROM_BARBARIANS               gCustomMods.isTRAITS_GG_FROM_BARBARIANS()
