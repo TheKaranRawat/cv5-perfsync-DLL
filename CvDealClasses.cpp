@@ -786,7 +786,29 @@ bool CvDeal::IsPossibleToTradeItem(PlayerTypes ePlayer, PlayerTypes eToPlayer, T
 	// Third Party Embargo
 	else if(eItem == TRADE_ITEM_THIRD_PARTY_EMBARGO)
 	{
-		return false;
+		PlayerTypes eTarget = (PlayerTypes) iData1;
+
+		// Major civs only
+		if(eTarget < 0 || eTarget >= MAX_MAJOR_CIVS)
+			return false;
+
+		if(!GET_PLAYER(eTarget).isAlive())
+			return false;
+
+		TeamTypes eTargetTeam = GET_PLAYER(eTarget).getTeam();
+
+		if(eTargetTeam == eFromTeam || eTargetTeam == eToTeam)
+			return false;
+
+		if(!pFromTeam->isHasMet(eTargetTeam) || !pToTeam->isHasMet(eTargetTeam))
+			return false;
+
+		// War already stops trade
+		if(pFromTeam->isAtWar(eTargetTeam))
+			return false;
+
+		if(GC.getGame().GetGameDeals()->IsEmbargoActive(ePlayer, eTarget))
+			return false;
 	}
 	// Declaration of friendship
 	else if(eItem == TRADE_ITEM_DECLARATION_OF_FRIENDSHIP)
@@ -1792,6 +1814,7 @@ CvDeal::DealRenewStatus CvDeal::GetItemTradeableState(TradeableItems eTradeItem)
 	case TRADE_ITEM_PERMANENT_ALLIANCE:
 	case TRADE_ITEM_THIRD_PARTY_PEACE:
 	case TRADE_ITEM_THIRD_PARTY_WAR:
+	case TRADE_ITEM_THIRD_PARTY_EMBARGO:
 	case TRADE_ITEM_VOTE_COMMITMENT:
 #if defined(MOD_DIPLOMACY_CIV4_FEATURES)
 	case TRADE_ITEM_VASSALAGE:
@@ -1805,7 +1828,6 @@ CvDeal::DealRenewStatus CvDeal::GetItemTradeableState(TradeableItems eTradeItem)
 	case TRADE_ITEM_RESOURCES:
 	case TRADE_ITEM_OPEN_BORDERS:
 	case TRADE_ITEM_DEFENSIVE_PACT:
-	case TRADE_ITEM_THIRD_PARTY_EMBARGO: // dead!
 		return DEAL_RENEWABLE;
 		break;
 
@@ -2685,6 +2707,11 @@ void CvGameDeals::FinalizeDealValidAndAccepted(PlayerTypes eFromPlayer, PlayerTy
 			if(bTargetTeamIsMinor)
 				veNowAtPeacePairs.push_back(eTargetTeam, eFromTeam); //eFromTeam is second so we can take advantage of CvWeightedVector's sort by weights
 		}
+		// Third Party Embargo
+		else if(it->m_eItemType == TRADE_ITEM_THIRD_PARTY_EMBARGO)
+		{
+			GC.getGame().GetGameTrade()->ClearTradePlayerToPlayer(eAcceptedFromPlayer, (PlayerTypes) it->m_iData1);
+		}
 		// Third Party War
 		else if(it->m_eItemType == TRADE_ITEM_THIRD_PARTY_WAR)
 		{
@@ -3077,6 +3104,11 @@ bool CvGameDeals::FinalizeDeal(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, b
 
 					if(bTargetTeamIsMinor)
 						veNowAtPeacePairs.push_back(eTargetTeam, eFromTeam); //eFromTeam is second so we can take advantage of CvWeightedVector's sort by weights
+				}
+				// Third Party Embargo
+				else if(it->m_eItemType == TRADE_ITEM_THIRD_PARTY_EMBARGO)
+				{
+					GC.getGame().GetGameTrade()->ClearTradePlayerToPlayer(eAcceptedFromPlayer, (PlayerTypes) it->m_iData1);
 				}
 				// Third Party War
 				else if(it->m_eItemType == TRADE_ITEM_THIRD_PARTY_WAR)
@@ -4689,4 +4721,27 @@ FDataStream& operator<<(FDataStream& saveTo, const CvGameDeals& readFrom)
 	}
 
 	return saveTo;
+}
+
+/// Is there an active embargo between these two players?
+bool CvGameDeals::IsEmbargoActive(PlayerTypes eFirst, PlayerTypes eSecond)
+{
+	int iTurn = GC.getGame().getGameTurn();
+
+	for(DealList::iterator deal = m_CurrentDeals.begin(); deal != m_CurrentDeals.end(); ++deal)
+	{
+		for(TradedItemList::iterator item = deal->m_TradedItems.begin(); item != deal->m_TradedItems.end(); ++item)
+		{
+			if(item->m_eItemType != TRADE_ITEM_THIRD_PARTY_EMBARGO || item->m_iFinalTurn <= iTurn)
+				continue;
+
+			PlayerTypes eFrom = item->m_eFromPlayer;
+			PlayerTypes eTarget = (PlayerTypes) item->m_iData1;
+
+			if((eFrom == eFirst && eTarget == eSecond) || (eFrom == eSecond && eTarget == eFirst))
+				return true;
+		}
+	}
+
+	return false;
 }

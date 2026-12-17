@@ -279,6 +279,7 @@ public:
 #endif
 	bool FinalizeDeal(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, bool bAccepted);
 	void DoTurn();
+	bool IsEmbargoActive(PlayerTypes eFirst, PlayerTypes eSecond);
 
 	void DoUpdateCurrentDealsList();
 

@@ -1031,6 +1031,15 @@ int CvDealAI::GetTradeItemValue(TradeableItems eItem, bool bFromMe, PlayerTypes 
 		iItemValue = GetThirdPartyPeaceValue(bFromMe, eOtherPlayer, /*eWithTeam*/ (TeamTypes) iData1);
 	else if(eItem == TRADE_ITEM_THIRD_PARTY_WAR)
 		iItemValue = GetThirdPartyWarValue(bFromMe, eOtherPlayer, /*eWithTeam*/ (TeamTypes) iData1);
+	else if(eItem == TRADE_ITEM_THIRD_PARTY_EMBARGO)
+	{
+		// Placeholder price until proper AI valuation is written
+		if(bFromMe)
+		{
+			// Never embargo a declared friend
+			iItemValue = GetPlayer()->GetDiplomacyAI()->IsDoFAccepted((PlayerTypes) iData1) ? 100000 : 600;
+		}
+	}
 	else if(eItem == TRADE_ITEM_VOTE_COMMITMENT)
 		iItemValue = GetVoteCommitmentValue(bFromMe, eOtherPlayer, iData1, iData2, iData3, bFlag1, bUseEvenValue);
 #if defined(MOD_DIPLOMACY_CIV4_FEATURES)

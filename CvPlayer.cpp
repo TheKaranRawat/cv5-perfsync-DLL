@@ -28368,6 +28368,12 @@ void CvPlayer::DoAnnounceReligionAdoption()
 
 bool CvPlayer::IsAllowedToTradeWith(PlayerTypes eOtherPlayer)
 {
+	// Embargo agreed in a trade deal
+	if (GC.getGame().GetGameDeals()->IsEmbargoActive(GetID(), eOtherPlayer))
+	{
+		return false;
+	}
+
 	if (GC.getGame().GetGameLeagues()->IsTradeEmbargoed(GetID(), eOtherPlayer) && eOtherPlayer != m_eID)
 	{
 		return false;
