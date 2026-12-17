@@ -1036,8 +1036,8 @@ int CvDealAI::GetTradeItemValue(TradeableItems eItem, bool bFromMe, PlayerTypes 
 		// Placeholder price until proper AI valuation is written
 		if(bFromMe)
 		{
-			// Never embargo a declared friend
-			iItemValue = GetPlayer()->GetDiplomacyAI()->IsDoFAccepted((PlayerTypes) iData1) ? 100000 : 600;
+			// Never embargo a declared friend	10000 gold flat
+			iItemValue = GetPlayer()->GetDiplomacyAI()->IsDoFAccepted((PlayerTypes) iData1) ? 100000 : 10000;
 		}
 	}
 	else if(eItem == TRADE_ITEM_VOTE_COMMITMENT)
