@@ -1382,17 +1382,18 @@ int CvDealAI::GetResourceValue(ResourceTypes eResource, int iResourceQuantity, i
 			iItemValue += (iResourceQuantity * iHappinessFromResource * iNumTurns * 2);	// Ex: 1 Silk for 4 Happiness * 30 turns * 2 = 240
 
 			// If we only have 1 of a Luxury then we value it much more
-			if(bFromMe)
-			{
-				if(GetPlayer()->getNumResourceAvailable(eResource) == 1)
-				{
-					iItemValue *= 3;
-					if(GetPlayer()->GetPlayerTraits()->GetLuxuryHappinessRetention() > 0)
-					{
-						iItemValue /= 2;
-					}
-				}
-			}
+			// disable for last luxury copy trading
+			//if(bFromMe)
+			//{
+			//	if(GetPlayer()->getNumResourceAvailable(eResource) == 1)
+			//	{
+			//		iItemValue *= 3;
+			//		if(GetPlayer()->GetPlayerTraits()->GetLuxuryHappinessRetention() > 0)
+			//		{
+			//			iItemValue /= 2;
+			//		}
+			//	}
+			//}
 		}
 	}
 	// Strategic Resource
@@ -1504,6 +1505,18 @@ int CvDealAI::GetResourceValue(ResourceTypes eResource, int iResourceQuantity, i
 		iItemValue *= iModifier;
 		iItemValue /= 200;	// 200 because we've added two mods together
 	}
+
+	// Friends' discount: 20% off what the AI sells to a declared friend
+	//if (bFromMe && GetPlayer()->GetDiplomacyAI()->IsDoFAccepted(eOtherPlayer))
+	//{
+	//	iItemValue = iItemValue * 90 / 100;
+	//}
+
+	// Desperate buyer: an unhappy AI values incoming luxuries more
+	//if (!bFromMe && eUsage == RESOURCEUSAGE_LUXURY && GetPlayer()->IsEmpireUnhappy())
+	//{
+	//	iItemValue = iItemValue * 110 / 100;
+	//}
 
 	return iItemValue;
 }
