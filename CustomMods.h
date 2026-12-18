@@ -74,6 +74,10 @@
 #define MOD_API_ESPIONAGE                           gCustomMods.isAPI_ESPIONAGE()
 // Enables the Trade Routes API - AFFECTS SAVE GAME DATA FORMAT (v23)
 #define MOD_API_TRADEROUTES                         gCustomMods.isAPI_TRADEROUTES()
+// Enables the Trade Routes API - AFFECTS SAVE GAME DATA FORMAT (v23)
+#define MOD_API_TRADEROUTES 						gCustomMods.isAPI_TRADEROUTES()
+// Reserved iData1 for COMMAND_HOTKEY: network-synced trader recall (see CvDllNetMessageHandler::ResponseDoCommand)
+#define NETCMD_RECALL_TRADER (-1001)
 // Enables the Religion API
 #define MOD_API_RELIGION                            gCustomMods.isAPI_RELIGION()
 // Enables the Plot Based Damage API (replaces fixed damage from mountains)

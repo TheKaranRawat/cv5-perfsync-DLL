@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -1538,6 +1538,24 @@ void CvGameTrade::EndTradeRoute (int iIndex) {
 	TradeConnection &kTradeConnection = m_aTradeConnections[iIndex];
 	kTradeConnection.m_iCircuitsCompleted = kTradeConnection.m_iCircuitsToComplete;
 	kTradeConnection.m_bTradeUnitRecalled = true;
+}
+#endif
+
+#if defined(MOD_API_TRADEROUTES)
+bool CvGameTrade::DoNetRecall(int iIndex, bool bImmediate)
+{
+	if (iIndex < 0 || iIndex >= (int)m_aTradeConnections.size())
+		return false;
+
+	TradeConnection &kConn = m_aTradeConnections[iIndex];
+	if (kConn.m_bTradeUnitRecalled)
+		return false; // already recalled: ignore duplicates
+
+	if (kConn.m_eOriginOwner == kConn.m_eDestOwner)
+		EndTradeRoute(iIndex); // domestic, same rule as your Lua
+	else
+		RecallUnit(iIndex, bImmediate); // international
+	return true;
 }
 #endif
 

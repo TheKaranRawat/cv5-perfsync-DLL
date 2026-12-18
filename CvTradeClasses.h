@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -129,6 +129,7 @@ public:
 #if defined(MOD_API_TRADEROUTES)
 	bool IsRecalledUnit (int iIndex); // has the unit been recalled
 	void RecallUnit (int iIndex, bool bImmediate = false); // recall a trade unit
+	bool DoNetRecall(int iIndex, bool bImmediate);		   // only call from the net message handler
 	void EndTradeRoute (int iIndex); // end a trade route
 #endif
 	// trade unit movement

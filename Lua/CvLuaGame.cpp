@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -55,6 +55,9 @@ void CvLuaGame::RegisterMembers(lua_State* L)
 
 	Method(SelectionListMove);
 	Method(SelectionListGameNetMessage);
+#if defined(MOD_API_TRADEROUTES)
+	Method(SendRecallTrader);
+#endif
 	Method(SelectedCitiesGameNetMessage);
 	Method(CityPushOrder);
 	Method(CityPurchaseUnit);
@@ -535,6 +538,16 @@ int CvLuaGame::lSelectionListGameNetMessage(lua_State* L)
 	GetInstance()->selectionListGameNetMessage(eMessage, iData2, iData3, iData4, iFlags, bAlt, bShift);
 	return 0;
 }
+//------------------------------------------------------------------------------
+// Game.SendRecallTrader(iUnitID)
+#if defined(MOD_API_TRADEROUTES)
+int CvLuaGame::lSendRecallTrader(lua_State *L)
+{
+	const int iUnitID = lua_tointeger(L, 1);
+	gDLL->sendDoCommand(iUnitID, COMMAND_HOTKEY, NETCMD_RECALL_TRADER, 0, false);
+	return 0;
+}
+#endif
 //------------------------------------------------------------------------------
 // void selectedCitiesGameNetMessage(int eMessage, int iData2, int iData3, int iData4, bool bOption, bool bAlt, bool bShift, bool bCtrl);
 int CvLuaGame::lSelectedCitiesGameNetMessage(lua_State* L)

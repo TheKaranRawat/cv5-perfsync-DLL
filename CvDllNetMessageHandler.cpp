@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -248,6 +248,22 @@ void CvDllNetMessageHandler::ResponseDoCommand(PlayerTypes ePlayer, int iUnitID,
 {
 	CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
 	CvUnit* pkUnit = kPlayer.getUnit(iUnitID);
+
+#if defined(MOD_API_TRADEROUTES)
+	if (pkUnit != NULL && eCommand == COMMAND_HOTKEY && iData1 == NETCMD_RECALL_TRADER)
+	{
+		if (pkUnit->isTrade())
+		{
+			CvGameTrade *pkTrades = GC.getGame().GetGameTrade();
+			int iRoute = pkTrades->GetIndexFromUnitID(pkUnit->GetID(), ePlayer);
+			TechTypes eRadio = (TechTypes)GC.getInfoTypeForString("TECH_RADIO", true);
+			bool bImmediate = (eRadio != NO_TECH) &&
+							  GET_TEAM(GET_PLAYER(ePlayer).getTeam()).GetTeamTechs()->HasTech(eRadio);
+			pkTrades->DoNetRecall(iRoute, bImmediate);
+		}
+		return; // never fall through to doCommand
+	}
+#endif
 
 	if(pkUnit != NULL)
 	{
