@@ -3262,6 +3262,50 @@ void CvGameDeals::SetTempDeal(CvDeal* pDeal)
 	m_TempDeal = *pDeal;
 }
 
+// Should an expiring open-borders item be silently renewed?
+// eHost = player granting access, eVisitor = player whose units are walking in.
+static bool ShouldAutoRenewOpenBorders(PlayerTypes eHost, PlayerTypes eVisitor)
+{
+	TeamTypes eHostTeam = GET_PLAYER(eHost).getTeam();
+	TeamTypes eVisitorTeam = GET_PLAYER(eVisitor).getTeam();
+	if(eHostTeam == eVisitorTeam)
+		return false;
+
+	// 1) Both teams are at war with the same (major) civ
+	bool bSharedWar = false;
+	for(int iTeam = 0; iTeam < MAX_CIV_TEAMS; iTeam++)
+	{
+		TeamTypes eThird = (TeamTypes)iTeam;
+		if(eThird == eHostTeam || eThird == eVisitorTeam)
+			continue;
+
+		CvTeam& kThird = GET_TEAM(eThird);
+		if(!kThird.isAlive() || !kThird.isMajorCiv())   // drop isMajorCiv() if city-state wars should count
+			continue;
+
+		if(GET_TEAM(eHostTeam).isAtWar(eThird) && GET_TEAM(eVisitorTeam).isAtWar(eThird))
+		{
+			bSharedWar = true;
+			break;
+		}
+	}
+	if(!bSharedWar)
+		return false;
+
+	// 2) The visitor has a military unit standing in the host's territory
+	int iLoop;
+	for(CvUnit* pUnit = GET_PLAYER(eVisitor).firstUnit(&iLoop); pUnit != NULL; pUnit = GET_PLAYER(eVisitor).nextUnit(&iLoop))
+	{
+		if(!pUnit->IsCombatUnit())
+			continue;
+
+		CvPlot* pPlot = pUnit->plot();
+		if(pPlot && pPlot->getTeam() == eHostTeam)
+			return true;
+	}
+	return false;
+}
+
 /// Update deals for the start of a new turn
 void CvGameDeals::DoTurn()
 {
@@ -3290,16 +3334,24 @@ void CvGameDeals::DoTurn()
 				CvAssertMsg(itemIter->m_iDuration < GC.getGame().getEstimateEndTurn() * 2, "DEAL: Trade item has a crazy long duration (probably invalid).  Please send Jon this with your last 5 autosaves and what changelist # you're playing.");
 				CvAssertMsg(itemIter->m_eFromPlayer == it->m_eFromPlayer || itemIter->m_eFromPlayer == it->m_eToPlayer, "DEAL: Processing turn for a deal that has an item for a player that's not actually in this deal!  Please send Jon this with your last 5 autosaves and what changelist # you're playing.");
 
-				if(iFinalTurn > -1 && iFinalTurn == iGameTurn)
+				if (iFinalTurn > -1 && iFinalTurn == iGameTurn)
 				{
-					//eTempItem = itemIter->m_eItemType;
-					//iTemp = iFinalTurn;
+					// Auto-renew open borders for wartime allies with troops on the ground
+					if (itemIter->m_eItemType == TRADE_ITEM_OPEN_BORDERS && itemIter->m_iDuration > 0)
+					{
+						PlayerTypes eHost = itemIter->m_eFromPlayer;
+						PlayerTypes eVisitor = it->GetOtherPlayer(eHost);
+						if (ShouldAutoRenewOpenBorders(eHost, eVisitor))
+						{
+							itemIter->m_iFinalTurn = iGameTurn + itemIter->m_iDuration;
+							if (it->m_iFinalTurn < itemIter->m_iFinalTurn)
+								it->m_iFinalTurn = itemIter->m_iFinalTurn; // keep the deal itself alive
+							continue;									   // skip DoEndTradedItem, so the flag stays set and no "expired" notification fires
+						}
+					}
 
 					bSomethingChanged = true;
-
-					eFromPlayer = itemIter->m_eFromPlayer;
-					eToPlayer = it->GetOtherPlayer(eFromPlayer);
-
+					// ... existing code unchanged ...
 					DoEndTradedItem(&*itemIter, eToPlayer, false);
 				}
 			}
