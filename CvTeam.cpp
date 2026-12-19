@@ -2619,22 +2619,24 @@ int CvTeam::countTotalPopulationByArea(CvArea* pArea) const
 //	--------------------------------------------------------------------------------
 int CvTeam::countEnemyDangerByArea(CvArea* pArea) const
 {
-	// Zen5 Wave 16: hoist map/team/leader invariants, prefetch +4, and skip empty plots before area()/plotCount()
-	CvMap& kMap = GC.getMap();
-	const int iNumPlots = kMap.numPlots();
-	const TeamTypes eMyTeam = GetID();
-	const PlayerTypes eLeaderID = getLeaderID();
-	const int iAreaID = (pArea != NULL) ? pArea->GetID() : -1;
-	int iCount = 0;
+	CvPlot* pLoopPlot;
+	int iCount;
+	int iI;
 
-	for(int iI = 0; iI < iNumPlots; iI++)
+	iCount = 0;
+
+	for(iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
-		CvPlot* pLoopPlot = kMap.plotByIndexUnchecked(iI);
-		if(pLoopPlot != NULL && pLoopPlot->headUnitNode() != NULL && pLoopPlot->getTeam() == eMyTeam)
+		pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
+
+		if(pLoopPlot != NULL)
 		{
-			if((pArea != NULL && pLoopPlot->getArea() == iAreaID) || (pArea == NULL && pLoopPlot->area() == NULL))
+			if(pLoopPlot->area() == pArea)
 			{
-				iCount += pLoopPlot->plotCount(PUF_canDefendEnemy, eLeaderID, false, NO_PLAYER, NO_TEAM, PUF_isVisible, eLeaderID);
+				if(pLoopPlot->getTeam() == GetID())
+				{
+					iCount += pLoopPlot->plotCount(PUF_canDefendEnemy, getLeaderID(), false, NO_PLAYER, NO_TEAM, PUF_isVisible, getLeaderID());
+				}
 			}
 		}
 	}

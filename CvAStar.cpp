@@ -109,10 +109,7 @@ CvAStar::CvAStar()
 	m_pBest = NULL;
 	m_pStackHead = NULL;
 
-	m_pNodePool = NULL;
 	m_ppaaNodes = NULL;
-	m_iColumns = 0;
-	m_iRows = 0;
 
 	m_bIsMPCacheSafe = false;
 	m_bDataChangeInvalidatesCache = false;
@@ -129,25 +126,15 @@ CvAStar::~CvAStar()
 /// Frees allocated memory
 void CvAStar::DeInit()
 {
-	m_closedNodes.clear();
-
-	// All nodes live in one contiguous pool (m_ppaaNodes only holds per-column pointers into it)
-	if (m_pNodePool != NULL)
-	{
-		const int iTotal = m_iColumns * m_iRows;
-		for (int iI = 0; iI < iTotal; iI++)
-		{
-			m_pNodePool[iI].~CvAStarNode();
-		}
-
-		FFREEALIGNED(m_pNodePool);
-		m_pNodePool = NULL;
-	}
-
 	if (m_ppaaNodes != NULL)
 	{
+		for (int iI = 0; iI < m_iColumns; iI++)
+		{
+			FFREEALIGNED(m_ppaaNodes[iI]);
+		}
+
 		FFREEALIGNED(m_ppaaNodes);
-		m_ppaaNodes = NULL;
+		m_ppaaNodes = 0;
 	}
 }
 
@@ -192,15 +179,10 @@ void CvAStar::Initialize(int iColumns, int iRows, bool bWrapX, bool bWrapY, CvAP
 	m_pBest = NULL;
 	m_pStackHead = NULL;
 
-	m_closedNodes.clear();
-	m_closedNodes.reserve(1024);
-
-	// One contiguous, 64-byte aligned pool of nodes; m_ppaaNodes[x] points at column x inside it
 	m_ppaaNodes = reinterpret_cast<CvAStarNode **>(FMALLOCALIGNED(sizeof(CvAStarNode *) * m_iColumns, 64, c_eCiv5GameplayDLL, 0));
-	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iColumns * m_iRows, 64, c_eCiv5GameplayDLL, 0));
 	for (iI = 0; iI < m_iColumns; iI++)
 	{
-		m_ppaaNodes[iI] = m_pNodePool + (iI * m_iRows);
+		m_ppaaNodes[iI] = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iRows, 64, c_eCiv5GameplayDLL, 0));
 		for (iJ = 0; iJ < m_iRows; iJ++)
 		{
 			new (&m_ppaaNodes[iI][iJ]) CvAStarNode();
@@ -255,13 +237,15 @@ bool CvAStar::GeneratePath(int iXstart, int iYstart, int iXdest, int iYdest, int
 			}
 		}
 
-		// Closed nodes are tracked in a flat vector (cache friendly) instead of a linked list
-		const size_t nClosed = m_closedNodes.size();
-		for (size_t i = 0; i < nClosed; ++i)
+		if (m_pClosed)
 		{
-			m_closedNodes[i]->clear();
+			while (m_pClosed)
+			{
+				temp = m_pClosed->m_pNext;
+				m_pClosed->clear();
+				m_pClosed = temp;
+			}
 		}
-		m_closedNodes.clear();
 
 		PREFETCH_FASTAR_NODE(&(m_ppaaNodes[iXstart][iYstart]));
 
@@ -383,9 +367,14 @@ CvAStarNode *CvAStar::GetBest()
 
 	temp->m_eCvAStarListType = CVASTARLIST_CLOSED;
 
-	m_closedNodes.push_back(temp);
+	temp->m_pNext = m_pClosed;
+	if (m_pClosed != NULL)
+	{
+		m_pClosed->m_pPrev = temp;
+	}
+	m_pClosed = temp;
 
-	udFunc(udNotifyList, NULL, temp, ASNL_ADDCLOSED, m_pData);
+	udFunc(udNotifyList, NULL, m_pClosed, ASNL_ADDCLOSED, m_pData);
 
 	return temp;
 }
@@ -399,7 +388,7 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 	int x, y;
 	int i;
 
-	static const int s_CvAStarChildHexX[6] = {
+	static int s_CvAStarChildHexX[6] = {
 		0,
 		1,
 		1,
@@ -407,7 +396,7 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		-1,
 		-1,
 	};
-	static const int s_CvAStarChildHexY[6] = {
+	static int s_CvAStarChildHexY[6] = {
 		1,
 		0,
 		-1,
@@ -415,20 +404,19 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		0,
 		1,
 	};
-
-	// The part of the hex -> array conversion that only depends on the parent node is done once
-	const int iNodeY = node->m_iY;
-	const int iBaseX = node->m_iX - ((iNodeY >= 0) ? (iNodeY >> 1) : ((iNodeY - 1) / 2));
 
 	for (i = 0; i < range; i++)
 	{
-		y = yRange(iNodeY + s_CvAStarChildHexY[i]);
-		x = xRange(iBaseX + s_CvAStarChildHexX[i] + ((y >= 0) ? (y >> 1) : ((y - 1) / 2)));
+		x = node->m_iX - ((node->m_iY >= 0) ? (node->m_iY >> 1) : ((node->m_iY - 1) / 2));
+		x += s_CvAStarChildHexX[i];
+		y = yRange(node->m_iY + s_CvAStarChildHexY[i]);
+		x += ((y >= 0) ? (y >> 1) : ((y - 1) / 2));
+		x = xRange(x);
 
+		PREFETCH_FASTAR_NODE(&(m_ppaaNodes[x][y]));
 		if (isValid(x, y))
 		{
-			check = &(m_pNodePool[x * m_iRows + y]);
-			PREFETCH_FASTAR_NODE(check);
+			check = &(m_ppaaNodes[x][y]);
 
 			if (udFunc(udValid, node, check, 0, m_pData))
 			{
@@ -1017,50 +1005,29 @@ int PathCost(CvAStarNode *parent, CvAStarNode *node, int data, const void *point
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	bToPlotIsWater = !pToPlot->isTerraFirma(pUnit) && !pToPlot->IsAllowsWalkWater();
 #endif
-	const int iBaseMovesTo = pCacheData->baseMoves((pToPlot->isWater() || pCacheData->isEmbarked()) ? DOMAIN_SEA : pCacheData->getDomainType());
 	int iMax;
-	int iCost;
 	if (parent->m_iData1 > 0)
 	{
 		iMax = parent->m_iData1;
-
-		// Get the cost of moving to the new plot, passing in our max moves or the moves we have left, in case the movementCost
-		// method wants to burn all our remaining moves.  This is needed because our remaining moves for this segment of the path
-		// may be larger or smaller than the baseMoves if some moves have already been used or if the starting domain (LAND/SEA)
-		// of the path segment is different from the destination plot.
-		iCost = CvUnitMovement::MovementCost(pUnit, pFromPlot, pToPlot, iBaseMovesTo, pCacheData->maxMoves(), iMax);
 	}
 	else
 	{
-		// Work out iMax and the move cost together.  This is exactly what MovementCost() would return for
-		// iMovesRemaining == iMax, but without evaluating ConsumesAllMoves/CostsOnlyOne/IsSlowedByZOC a second time.
-		const int iMoveDenominator = GC.getMOVE_DENOMINATOR();
-		if (CvUnitMovement::ConsumesAllMoves(pUnit, pFromPlot, pToPlot))
+		if (CvUnitMovement::ConsumesAllMoves(pUnit, pFromPlot, pToPlot) || CvUnitMovement::IsSlowedByZOC(pUnit, pFromPlot, pToPlot))
 		{
 			// The movement would consume all moves, get the moves we will forfeit based on the source plot, rather than
 			// the destination plot.  This fixes issues where a land unit that has more movement points on water than on land
 			// would have a very high cost to move onto water if their first move of the turn was at the edge of the water.
-			iMax = pCacheData->baseMoves((pFromPlot->isWater() && !pFromPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * iMoveDenominator;
-			iCost = (iMax > 0) ? iMax : pCacheData->maxMoves();
-		}
-		else if (CvUnitMovement::CostsOnlyOne(pUnit, pFromPlot, pToPlot))
-		{
-			iMax = pCacheData->baseMoves(bToPlotIsWater ? DOMAIN_SEA : DOMAIN_LAND) * iMoveDenominator;
-			iCost = iMoveDenominator;
-		}
-		else if (!pUnit->IsIgnoreZOC() && CvUnitMovement::IsSlowedByZOC_NoCostsCheck(pUnit, pFromPlot, pToPlot))
-		{
-			iMax = pCacheData->baseMoves((pFromPlot->isWater() && !pFromPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * iMoveDenominator;
-			iCost = (iMax > 0) ? iMax : pCacheData->maxMoves();
+			iMax = pCacheData->baseMoves((pFromPlot->isWater() && !pFromPlot->IsAllowsWalkWater()) ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 		}
 		else
-		{
-			iMax = pCacheData->baseMoves(bToPlotIsWater ? DOMAIN_SEA : DOMAIN_LAND) * iMoveDenominator;
-			int iRegularCost, iRouteCost, iRouteFlatCost;
-			CvUnitMovement::GetCostsForMove(pUnit, pFromPlot, pToPlot, iBaseMovesTo, iRegularCost, iRouteCost, iRouteFlatCost);
-			iCost = std::max(1, std::min(iRegularCost, std::min(iRouteCost, iRouteFlatCost)));
-		}
+			iMax = pCacheData->baseMoves(bToPlotIsWater ? DOMAIN_SEA : DOMAIN_LAND) * GC.getMOVE_DENOMINATOR();
 	}
+
+	// Get the cost of moving to the new plot, passing in our max moves or the moves we have left, in case the movementCost
+	// method wants to burn all our remaining moves.  This is needed because our remaining moves for this segment of the path
+	// may be larger or smaller than the baseMoves if some moves have already been used or if the starting domain (LAND/SEA)
+	// of the path segment is different from the destination plot.
+	int iCost = CvUnitMovement::MovementCost(pUnit, pFromPlot, pToPlot, pCacheData->baseMoves((pToPlot->isWater() || pCacheData->isEmbarked()) ? DOMAIN_SEA : pCacheData->getDomainType()), pCacheData->maxMoves(), iMax);
 
 	TeamTypes eUnitTeam = pCacheData->getTeam();
 	bool bMaximizeExplore = finder->GetInfo() & MOVE_MAXIMIZE_EXPLORE;
@@ -1282,47 +1249,28 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
 
 	// Cache values for this node that we will use in the loop
 	CvPathNodeCacheData &kToNodeCacheData = node->m_kCostCacheData;
-	// Values that are only ever read under a condition are only worked out when that condition can hold:
-	//  - iNumFriendlyUnitsOfType is only read for plots visible to the team, and is 0 for a plot with no units
-	//  - bCanEnterTerrain is only read together with bIsMountain
-	//  - bContainsVisibleEnemy / bContainsVisibleEnemyDefender can only be set on a plot with units, and the defender only matters when there is a visible enemy
-	const bool bPlotVisible = pToPlot->isVisible(eUnitTeam);
-	const bool bIsMountain = pToPlot->isMountain();
-	const bool bPlotHasUnits = (pToPlot->headUnitNode() != NULL);
-	kToNodeCacheData.bPlotVisibleToTeam = bPlotVisible;
-	kToNodeCacheData.iNumFriendlyUnitsOfType = (bPlotVisible && bPlotHasUnits) ? pToPlot->getNumFriendlyUnitsOfType(pUnit) : 0;
+	kToNodeCacheData.bPlotVisibleToTeam = pToPlot->isVisible(eUnitTeam);
+	kToNodeCacheData.iNumFriendlyUnitsOfType = pToPlot->getNumFriendlyUnitsOfType(pUnit);
 #if defined(MOD_GLOBAL_STACKING_RULES)
 	kToNodeCacheData.iUnitPlotLimit = pToPlot->getUnitLimit();
 #endif
-	kToNodeCacheData.bIsMountain = bIsMountain;
+	kToNodeCacheData.bIsMountain = pToPlot->isMountain();
 	kToNodeCacheData.bIsWater = (pToPlot->isWater() && !pToPlot->IsAllowsWalkWater());
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	kToNodeCacheData.bIsTerraFirma = pToPlot->isTerraFirma(pUnit) && !pToPlot->IsAllowsWalkWater();
 #endif
-	kToNodeCacheData.bCanEnterTerrain = bIsMountain ? pUnit->canEnterTerrain(*pToPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE) : true;
+	kToNodeCacheData.bCanEnterTerrain = pUnit->canEnterTerrain(*pToPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE);
 	kToNodeCacheData.bIsRevealedToTeam = pToPlot->isRevealed(eUnitTeam);
 	kToNodeCacheData.bContainsOtherFriendlyTeamCity = false;
-	kToNodeCacheData.bContainsEnemyCity = false;
 	CvCity *pCity = pToPlot->getPlotCity();
 	if (pCity)
 	{
-		const TeamTypes eCityTeam = pCity->getTeam();
-		if (unit_owner != pCity->getOwner() && !kUnitTeam.isAtWar(eCityTeam))
+		if (unit_owner != pCity->getOwner() && !kUnitTeam.isAtWar(pCity->getTeam()))
 			kToNodeCacheData.bContainsOtherFriendlyTeamCity = true;
-		// Same test as CvPlot::isEnemyCity(), reusing the city we already looked up
-		kToNodeCacheData.bContainsEnemyCity = pUnit->isEnemy(eCityTeam, pToPlot);
 	}
-	if (bPlotHasUnits)
-	{
-		const bool bVisibleEnemy = pToPlot->isVisibleEnemyUnit(pUnit);
-		kToNodeCacheData.bContainsVisibleEnemy = bVisibleEnemy;
-		kToNodeCacheData.bContainsVisibleEnemyDefender = bVisibleEnemy ? (pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL) : false;
-	}
-	else
-	{
-		kToNodeCacheData.bContainsVisibleEnemy = false;
-		kToNodeCacheData.bContainsVisibleEnemyDefender = false;
-	}
+	kToNodeCacheData.bContainsEnemyCity = pToPlot->isEnemyCity(*pUnit);
+	kToNodeCacheData.bContainsVisibleEnemy = pToPlot->isVisibleEnemyUnit(pUnit);
+	kToNodeCacheData.bContainsVisibleEnemyDefender = pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL;
 
 	// If this is the first node in the path, it is always valid (starting location)
 	if (parent == NULL)
@@ -1378,61 +1326,6 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
 
 	// Get a reference to the parent node cache data
 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
-
-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
-	if (unit_domain_type == DOMAIN_LAND)
-	{
-#if defined(MOD_PATHFINDER_TERRAFIRMA)
-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#else
-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#endif
-		{
-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#else
-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#endif
-			{
-				return FALSE;
-			}
-		}
-	}
-
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	{
-#endif
-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
-		{
-			const PlayerTypes eUnitPlayer = unit_owner;
-			const IDInfo *pToPlotUnitNode = pToPlot->headUnitNode();
-			while (pToPlotUnitNode != NULL)
-			{
-				const CvUnit *pToPlotUnit = GetPlayerUnit(*pToPlotUnitNode);
-				pToPlotUnitNode = pToPlot->nextUnitNode(pToPlotUnitNode);
-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
-				{
-#if defined(MOD_BUGFIX_RADARING)
-					if (MOD_BUGFIX_RADARING)
-					{
-						// Only if the player can see what's in the plot
-						if (pToPlot->isVisible(eUnitTeam))
-						{
-							return FALSE;
-						}
-					}
-					else
-#endif
-						return FALSE; // Plot occupied by another player
-				}
-			}
-		}
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	}
-#endif
 
 	// Loop through the current path until we find the path origin.
 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
@@ -1528,6 +1421,60 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
 			iNumTurns = pNode->m_iData2;
 		}
 	}
+
+	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+	if (unit_domain_type == DOMAIN_LAND)
+	{
+#if defined(MOD_PATHFINDER_TERRAFIRMA)
+		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#else
+		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#endif
+		{
+#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#else
+			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#endif
+			{
+				return FALSE;
+			}
+		}
+	}
+
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	{
+#endif
+		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+		{
+			const PlayerTypes eUnitPlayer = unit_owner;
+			const int iUnitCount = pToPlot->getNumUnits();
+			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+			{
+				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+				{
+#if defined(MOD_BUGFIX_RADARING)
+					if (MOD_BUGFIX_RADARING)
+					{
+						// Only if the player can see what's in the plot
+						if (pToPlot->isVisible(eUnitTeam))
+						{
+							return FALSE;
+						}
+					}
+					else
+#endif
+						return FALSE; // Plot occupied by another player
+				}
+			}
+		}
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	}
+#endif
 
 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step
@@ -3477,20 +3424,17 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 
 	// Cache the data for the node
 	CvPathNodeCacheData &kToNodeCacheData = node->m_kCostCacheData;
-	// (see PathValid: these values are only read under conditions that make the skipped work irrelevant)
-	const bool bPlotVisible = pToPlotCell->IsVisible();
-	const bool bIsMountain = pToPlot->isMountain();
-	kToNodeCacheData.bPlotVisibleToTeam = bPlotVisible;
-	kToNodeCacheData.iNumFriendlyUnitsOfType = (bPlotVisible && pToPlot->headUnitNode() != NULL) ? pToPlot->getNumFriendlyUnitsOfType(pUnit) : 0;
+	kToNodeCacheData.bPlotVisibleToTeam = pToPlotCell->IsVisible();
+	kToNodeCacheData.iNumFriendlyUnitsOfType = pToPlot->getNumFriendlyUnitsOfType(pUnit);
 #if defined(MOD_GLOBAL_STACKING_RULES)
 	kToNodeCacheData.iUnitPlotLimit = pToPlot->getUnitLimit();
 #endif
-	kToNodeCacheData.bIsMountain = bIsMountain;
+	kToNodeCacheData.bIsMountain = pToPlot->isMountain();
 	kToNodeCacheData.bIsWater = pToPlotCell->IsWater();
 #if defined(MOD_PATHFINDER_TERRAFIRMA)
 	kToNodeCacheData.bIsTerraFirma = pToPlotCell->IsTerraFirma();
 #endif
-	kToNodeCacheData.bCanEnterTerrain = bIsMountain ? pUnit->canEnterTerrain(*pToPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE) : true;
+	kToNodeCacheData.bCanEnterTerrain = pUnit->canEnterTerrain(*pToPlot, CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE);
 	kToNodeCacheData.bIsRevealedToTeam = pToPlotCell->IsRevealed();
 	kToNodeCacheData.bContainsOtherFriendlyTeamCity = false;
 	if (pToPlotCell->IsCity())
@@ -3503,9 +3447,8 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 		}
 	}
 	kToNodeCacheData.bContainsEnemyCity = pToPlotCell->IsEnemyCity();
-	const bool bVisibleEnemy = pToPlotCell->GetEnemyMilitaryUnit() != NULL;
-	kToNodeCacheData.bContainsVisibleEnemy = bVisibleEnemy;
-	kToNodeCacheData.bContainsVisibleEnemyDefender = bVisibleEnemy ? (pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL) : false;
+	kToNodeCacheData.bContainsVisibleEnemy = pToPlotCell->GetEnemyMilitaryUnit() != NULL;
+	kToNodeCacheData.bContainsVisibleEnemyDefender = pToPlot->getBestDefender(NO_PLAYER, unit_owner, pUnit).pointer() != NULL;
 
 	// If this is the first node in the path, it is always valid (starting location)
 	if (parent == NULL)
@@ -3565,50 +3508,6 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 
 	// Get a reference to the parent node cache data
 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
-
-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
-	if (unit_domain_type == DOMAIN_LAND)
-	{
-#if defined(MOD_PATHFINDER_TERRAFIRMA)
-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#else
-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#endif
-		{
-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#else
-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#endif
-			{
-				return FALSE;
-			}
-		}
-	}
-
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	{
-#endif
-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
-		{
-			const PlayerTypes eUnitPlayer = unit_owner;
-			const IDInfo *pToPlotUnitNode = pToPlot->headUnitNode();
-			while (pToPlotUnitNode != NULL)
-			{
-				const CvUnit *pToPlotUnit = GetPlayerUnit(*pToPlotUnitNode);
-				pToPlotUnitNode = pToPlot->nextUnitNode(pToPlotUnitNode);
-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
-				{
-					return FALSE; // Plot occupied by another player
-				}
-			}
-		}
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	}
-#endif
 
 	// Loop through the current path until we find the path origin.
 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
@@ -3705,6 +3604,49 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 			iNumTurns = pNode->m_iData2;
 		}
 	}
+
+	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+	if (unit_domain_type == DOMAIN_LAND)
+	{
+#if defined(MOD_PATHFINDER_TERRAFIRMA)
+		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#else
+		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#endif
+		{
+#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#else
+			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#endif
+			{
+				return FALSE;
+			}
+		}
+	}
+
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	{
+#endif
+		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+		{
+			const PlayerTypes eUnitPlayer = unit_owner;
+			const int iUnitCount = pToPlot->getNumUnits();
+			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+			{
+				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+				{
+					return FALSE; // Plot occupied by another player
+				}
+			}
+		}
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	}
+#endif
 
 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step

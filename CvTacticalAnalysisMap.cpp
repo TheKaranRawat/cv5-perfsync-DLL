@@ -302,107 +302,73 @@ void CvTacticalAnalysisMap::BuildEnemyUnitList()
 // Indicate the plots we might want to move to that the enemy can attack
 void CvTacticalAnalysisMap::MarkCellsNearEnemy()
 {
-	// Wave 9: pack enemy unit coordinates/area/baseMoves into L1-resident contiguous array
-	struct EnemyUnitQuick
-	{
-		CvUnit* pUnit;
-		int iArea;
-		int iX;
-		int iY;
-		int iBaseMoves;
-	};
-	const unsigned int uiNumEnemies = (unsigned int)m_EnemyUnits.size();
-	std::vector<EnemyUnitQuick> vEnemies;
-	vEnemies.reserve(uiNumEnemies);
-	for(unsigned int iU = 0; iU < uiNumEnemies; ++iU)
-	{
-		CvUnit* pU = m_EnemyUnits[iU];
-		EnemyUnitQuick eq;
-		eq.pUnit = pU;
-		eq.iArea = pU->getArea();
-		eq.iX = pU->getX();
-		eq.iY = pU->getY();
-		eq.iBaseMoves = pU->baseMoves();
-		vEnemies.push_back(eq);
-	}
-
-	CvMap& kMap = GC.getMap();
-	const int iNumPlots = kMap.numPlots();
-	const TeamTypes eMyTeam = m_pPlayer->getTeam();
-	const CvTeam& kMyTeam = GET_TEAM(eMyTeam);
+	int iDistance;
 
 	// Look at every cell on the map
-	for(int iI = 0; iI < iNumPlots; iI++)
+	for(int iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
-		CvTacticalAnalysisCell& kCell = m_pPlots[iI];
-		if(kCell.IsRevealed() && !kCell.IsImpassableTerrain() && !kCell.IsImpassableTerritory())
+		bool bMarkedIt = false;   // Set true once we've found one that enemy can move past (worst case)
+
+		CvPlot* pPlot = GC.getMap().plotByIndexUnchecked(iI);
+		if(m_pPlots[iI].IsRevealed() && !m_pPlots[iI].IsImpassableTerrain() && !m_pPlots[iI].IsImpassableTerritory())
 		{
 			// Friendly cities always safe
-			if(!kCell.IsFriendlyCity())
+			if(!m_pPlots[iI].IsFriendlyCity())
 			{
-				CvPlot* pPlot = kMap.plotByIndexUnchecked(iI);
-				if(!pPlot->isVisibleToEnemyTeam(eMyTeam))
+				if(!pPlot->isVisibleToEnemyTeam(m_pPlayer->getTeam()))
 				{
-					kCell.SetNotVisibleToEnemy(true);
+					m_pPlots[iI].SetNotVisibleToEnemy(true);
 				}
 				else
 				{
-					const int iPlotX = pPlot->getX();
-					const int iPlotY = pPlot->getY();
-					if(uiNumEnemies > 0)
+					for(unsigned int iUnitIndex = 0;  iUnitIndex < m_EnemyUnits.size() && !bMarkedIt; iUnitIndex++)
 					{
-						const int iPlotArea = pPlot->getArea();
-						bool bMarkedIt = false;
-						for(unsigned int iUnitIndex = 0; iUnitIndex < uiNumEnemies && !bMarkedIt; iUnitIndex++)
+						CvUnit* pUnit = m_EnemyUnits[iUnitIndex];
+						if(pUnit->getArea() == pPlot->getArea())
 						{
-							const EnemyUnitQuick& eq = vEnemies[iUnitIndex];
-							if(eq.iArea == iPlotArea)
+							// Distance check before hitting pathfinder
+							iDistance = plotDistance(pUnit->getX(), pUnit->getY(), pPlot->getX(), pPlot->getY());
+							if(iDistance == 0)
 							{
-								// Distance check before hitting pathfinder
-								const int iDistance = plotDistance(eq.iX, eq.iY, iPlotX, iPlotY);
-								if(iDistance == 0)
+								m_pPlots[iI].SetSubjectToAttack(true);
+								m_pPlots[iI].SetEnemyCanMovePast(true);
+								bMarkedIt = true;
+							}
+
+							// TEMPORARY OPTIMIZATION: Assumes can't use roads or RR
+							else if(iDistance <= pUnit->baseMoves())
+							{
+								int iTurnsToReach;
+								iTurnsToReach = TurnsToReachTarget(pUnit, pPlot, true /*bReusePaths*/, true /*bIgnoreUnits*/);	// Its ok to reuse paths because when ignoring units, we don't use the tactical analysis map (which we are building)
+								if(iTurnsToReach <= 1)
 								{
-									kCell.SetSubjectToAttack(true);
-									kCell.SetEnemyCanMovePast(true);
-									bMarkedIt = true;
+									m_pPlots[iI].SetSubjectToAttack(true);
 								}
-								// TEMPORARY OPTIMIZATION: Assumes can't use roads or RR
-								else if(iDistance <= eq.iBaseMoves)
+								if(iTurnsToReach == 0)
 								{
-									int iTurnsToReach = TurnsToReachTarget(eq.pUnit, pPlot, true /*bReusePaths*/, true /*bIgnoreUnits*/);
-									if(iTurnsToReach <= 1)
-									{
-										kCell.SetSubjectToAttack(true);
-									}
-									if(iTurnsToReach == 0)
-									{
-										kCell.SetEnemyCanMovePast(true);
-										bMarkedIt = true;
-									}
+									m_pPlots[iI].SetEnemyCanMovePast(true);
+									bMarkedIt = true;
 								}
 							}
 						}
 					}
 
-					// Check adjacent plots for enemy citadels (check improvement before GET_PLAYER/atWar)
-					if(!kCell.IsSubjectToAttack())
+					// Check adjacent plots for enemy citadels
+					if(!m_pPlots[iI].IsSubjectToAttack())
 					{
+						CvPlot* pAdjacentPlot;
 						for(int jJ = 0; jJ < NUM_DIRECTION_TYPES; jJ++)
 						{
-							CvPlot* pAdjacentPlot = plotDirection(iPlotX, iPlotY, ((DirectionTypes)jJ));
-							if(pAdjacentPlot != NULL)
+							pAdjacentPlot = plotDirection(pPlot->getX(), pPlot->getY(), ((DirectionTypes)jJ));
+							if(pAdjacentPlot != NULL && pAdjacentPlot->getOwner() != NO_PLAYER)
 							{
-								const PlayerTypes eAdjOwner = pAdjacentPlot->getOwner();
-								if(eAdjOwner != NO_PLAYER)
+								if(atWar(m_pPlayer->getTeam(), GET_PLAYER(pAdjacentPlot->getOwner()).getTeam()))
 								{
-									const ImprovementTypes eImprovement = pAdjacentPlot->getImprovementType();
+									ImprovementTypes eImprovement = pAdjacentPlot->getImprovementType();
 									if(eImprovement != NO_IMPROVEMENT && GC.getImprovementInfo(eImprovement)->GetNearbyEnemyDamage() > 0)
 									{
-										if(kMyTeam.isAtWar(GET_PLAYER(eAdjOwner).getTeam()))
-										{
-											kCell.SetSubjectToAttack(true);
-											break;
-										}
+										m_pPlots[iI].SetSubjectToAttack(true);
+										break;
 									}
 								}
 							}
@@ -417,8 +383,7 @@ void CvTacticalAnalysisMap::MarkCellsNearEnemy()
 // Clear all dynamic data flags from the map
 void CvTacticalAnalysisMap::ClearDynamicFlags()
 {
-	const int iNumPlots = GC.getMap().numPlots();
-	for(int iI = 0; iI < iNumPlots; iI++)
+	for(int iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
 		// Erase this cell
 		m_pPlots[iI].SetWithinRangeOfTarget(false);
@@ -536,37 +501,35 @@ void CvTacticalAnalysisMap::AddTemporaryZones()
 /// Update data for a cell: returns whether or not to add to dominance zones
 bool CvTacticalAnalysisMap::PopulateCell(int iIndex, CvPlot* pPlot)
 {
+	CvUnit* pLoopUnit;
+	int iUnitLoop;
 	CvTacticalAnalysisCell& cell = m_pPlots[iIndex];
-	const TeamTypes eMyTeam = m_pPlayer->getTeam();
-	const PlayerTypes eMyPlayer = m_pPlayer->GetID();
 
 	cell.Clear();
 
-	cell.SetRevealed(pPlot->isRevealed(eMyTeam));
-	cell.SetVisible(pPlot->isVisible(eMyTeam));
+	cell.SetRevealed(pPlot->isRevealed(m_pPlayer->getTeam()));
+	cell.SetVisible(pPlot->isVisible(m_pPlayer->getTeam()));
 	cell.SetImpassableTerrain(pPlot->isImpassable() || pPlot->isMountain());
-	const bool bWater = pPlot->isWater();
-	cell.SetWater(bWater);
-	cell.SetOcean(bWater && !pPlot->isShallowWater());
+	cell.SetWater(pPlot->isWater());
+	cell.SetOcean(pPlot->isWater() && !pPlot->isShallowWater());
 
 	bool bImpassableTerritory = false;
-	const PlayerTypes ePlotOwner = pPlot->getOwner();
-	if(ePlotOwner != NO_PLAYER)
+	if(pPlot->isOwned())
 	{
-		const TeamTypes ePlotTeam = pPlot->getTeam();
-		const CvTeam& kMyTeam = GET_TEAM(eMyTeam);
+		TeamTypes eMyTeam = m_pPlayer->getTeam();
+		TeamTypes ePlotTeam = pPlot->getTeam();
 
-		if(eMyTeam != ePlotTeam && !kMyTeam.isAtWar(ePlotTeam) && !GET_TEAM(ePlotTeam).IsAllowsOpenBordersToTeam(eMyTeam))
+		if(eMyTeam != ePlotTeam && !GET_TEAM(eMyTeam).isAtWar(ePlotTeam) && !GET_TEAM(ePlotTeam).IsAllowsOpenBordersToTeam(eMyTeam))
 		{
 			bImpassableTerritory = true;
 		}
 		else if(pPlot->isCity())
 		{
-			if(ePlotOwner == eMyPlayer)
+			if(pPlot->getOwner() == m_pPlayer->GetID())
 			{
 				cell.SetFriendlyCity(true);
 			}
-			else if(kMyTeam.isAtWar(ePlotTeam))
+			else if(GET_TEAM(eMyTeam).isAtWar(ePlotTeam))
 			{
 				cell.SetEnemyCity(true);
 			}
@@ -576,12 +539,12 @@ bool CvTacticalAnalysisMap::PopulateCell(int iIndex, CvPlot* pPlot)
 			}
 		}
 
-		if(eMyPlayer == ePlotOwner)
+		if(m_pPlayer->GetID() == pPlot->getOwner())
 		{
 			cell.SetOwnTerritory(true);
 		}
 
-		if(kMyTeam.isFriendlyTerritory(ePlotTeam))
+		if(GET_TEAM(eMyTeam).isFriendlyTerritory(ePlotTeam))
 		{
 			cell.SetFriendlyTerritory(true);
 		}
@@ -599,46 +562,50 @@ bool CvTacticalAnalysisMap::PopulateCell(int iIndex, CvPlot* pPlot)
 	cell.SetImpassableTerritory(bImpassableTerritory);
 	cell.SetDefenseModifier(pPlot->defenseModifier(NO_TEAM, true));
 
-	const IDInfo* pUnitNode = pPlot->headUnitNode();
-	while(pUnitNode != NULL)
+	if(pPlot->getNumUnits() > 0)
 	{
-		const PlayerTypes eNodeOwner = pUnitNode->eOwner;
-		const int iNodeID = pUnitNode->iID;
-		pUnitNode = pPlot->nextUnitNode(pUnitNode);
-		if(eNodeOwner < 0 || eNodeOwner >= MAX_PLAYERS) continue;
-		CvUnit* pLoopUnit = GET_PLAYER(eNodeOwner).getUnit(iNodeID);
-		if(!pLoopUnit) continue;
-		if(eNodeOwner == eMyPlayer)
+		for(iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
 		{
-			if(pLoopUnit->IsCombatUnit())
+			pLoopUnit = pPlot->getUnitByIndex(iUnitLoop);
+			if(!pLoopUnit) continue;
+			if(pLoopUnit->getOwner() == m_pPlayer->GetID())
 			{
-				cell.SetFriendlyMilitaryUnit(pLoopUnit);
+				if(pLoopUnit->IsCombatUnit())
+				{
+					// CvAssertMsg(!cell.GetFriendlyMilitaryUnit(), "Two friendly military units in a hex, please show Ed and send save.");
+					cell.SetFriendlyMilitaryUnit(pLoopUnit);
+				}
+				else
+				{
+					// CvAssertMsg(!cell.GetFriendlyCivilianUnit(), "Two friendly civilian units in a hex, please show Ed and send save.");
+					cell.SetFriendlyCivilianUnit(pLoopUnit);
+				}
+			}
+			else if(pLoopUnit->isEnemy(m_pPlayer->getTeam()))
+			{
+				if(pLoopUnit->IsCombatUnit())
+				{
+					// CvAssertMsg(!cell.GetEnemyMilitaryUnit(), "Two enemy military units in a hex, please show Ed and send save.");
+					cell.SetEnemyMilitaryUnit(pLoopUnit);
+				}
+				else
+				{
+					// CvAssertMsg(!cell.GetEnemyCivilianUnit(), "Two enemy civilian units in a hex, please show Ed and send save.");
+					cell.SetEnemyCivilianUnit(pLoopUnit);
+				}
 			}
 			else
 			{
-				cell.SetFriendlyCivilianUnit(pLoopUnit);
-			}
-		}
-		else if(pLoopUnit->isEnemy(eMyTeam))
-		{
-			if(pLoopUnit->IsCombatUnit())
-			{
-				cell.SetEnemyMilitaryUnit(pLoopUnit);
-			}
-			else
-			{
-				cell.SetEnemyCivilianUnit(pLoopUnit);
-			}
-		}
-		else
-		{
-			if(pLoopUnit->IsCombatUnit())
-			{
-				cell.SetNeutralMilitaryUnit(pLoopUnit);
-			}
-			else
-			{
-				cell.SetNeutralCivilianUnit(pLoopUnit);
+				if(pLoopUnit->IsCombatUnit())
+				{
+					// CvAssertMsg(!cell.GetNeutralMilitaryUnit(), "Two neutral military units in a hex, please show Ed and send save.");
+					cell.SetNeutralMilitaryUnit(pLoopUnit);
+				}
+				else
+				{
+					// CvAssertMsg(!cell.GetNeutralCivilianUnit(), "Two neutral civilian units in a hex, please show Ed and send save.");
+					cell.SetNeutralCivilianUnit(pLoopUnit);
+				}
 			}
 		}
 	}
@@ -649,7 +616,6 @@ bool CvTacticalAnalysisMap::PopulateCell(int iIndex, CvPlot* pPlot)
 	{
 		bAdd = false;
 	}
-
 	return bAdd;
 }
 

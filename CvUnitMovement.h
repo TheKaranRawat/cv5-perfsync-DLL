@@ -16,7 +16,6 @@ public:
 	static bool ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
 	static bool CostsOnlyOne(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
 	static bool IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
-	static bool IsSlowedByZOC_NoCostsCheck(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
 
 };
 

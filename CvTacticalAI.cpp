@@ -5972,22 +5972,13 @@ void CvTacticalAI::IdentifyPriorityTargets()
 /// Mark units that can damage our barbarian camps as priority targets
 void CvTacticalAI::IdentifyPriorityBarbarianTargets()
 {
-	// Zen5 Wave 16: skip full-map scan if there are no unit targets, hoist invariants, prefetch +4
-	if(GetFirstUnitTarget() == NULL)
-	{
-		return;
-	}
-
 	CvPlot* pLoopPlot;
 	CvTacticalTarget* pTarget;
-	CvMap& kMap = GC.getMap();
-	const int iNumPlots = kMap.numPlots();
-	const ImprovementTypes eBarbCamp = (ImprovementTypes)GC.getBARBARIAN_CAMP_IMPROVEMENT();
 
-	for(int iI = 0; iI < iNumPlots; iI++)
+	for(int iI = 0; iI < GC.getMap().numPlots(); iI++)
 	{
-		pLoopPlot = kMap.plotByIndexUnchecked(iI);
-		if(pLoopPlot->getImprovementType() == eBarbCamp)
+		pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
+		if(pLoopPlot->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
 		{
 			pTarget = GetFirstUnitTarget();
 			while(pTarget != NULL)
@@ -7259,21 +7250,15 @@ void CvTacticalAI::ExecuteBarbarianCivilianEscortMove()
 				{
 					if(pCurrent->getNumUnits() > 1)
 					{
-						const IDInfo* pNode = pCurrent->headUnitNode();
-						const int iCivID = pCivilian->GetID();
-						const PlayerTypes eCivOwner = pCivilian->getOwner();
-						while(pNode != NULL)
+						for(int iJ = 0; iJ < pCurrent->getNumUnits(); iJ++)
 						{
-							if(pNode->iID != iCivID && pNode->eOwner == eCivOwner)
+							pLoopUnit = pCurrent->getUnitByIndex(iJ);
+							if(pLoopUnit->GetID() != pCivilian->GetID() &&
+							        pLoopUnit->getOwner() == pCivilian->getOwner())
 							{
-								pLoopUnit = ::getUnit(*pNode);
-								if(pLoopUnit != NULL)
-								{
-									pEscort = UnitHandle(pLoopUnit);
-									break;
-								}
+								pEscort = UnitHandle(pLoopUnit);
+								break;
 							}
-							pNode = pCurrent->nextUnitNode(pNode);
 						}
 					}
 
@@ -9396,14 +9381,10 @@ bool CvTacticalAI::FindClosestUnit(CvPlot* pTarget, int iNumTurnsAway, bool bMus
 				bValidUnit = false;
 			}
 
-			// Wave 37: skip plotDistance when already invalid (exact stock semantics for coastal/water melee targets)
-			if(bValidUnit)
+			int iDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), pTarget->getX(), pTarget->getY());
+			if(iNumTurnsAway == 0 && iDistance > (m_iRecruitRange / 2) || iNumTurnsAway == 1 && iDistance > m_iRecruitRange)
 			{
-				const int iDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), pTarget->getX(), pTarget->getY());
-				if((iNumTurnsAway == 0 && iDistance > (m_iRecruitRange / 2)) || (iNumTurnsAway == 1 && iDistance > m_iRecruitRange))
-				{
-					bValidUnit = false;
-				}
+				bValidUnit = false;
 			}
 
 			if(bValidUnit)
@@ -9470,11 +9451,6 @@ bool CvTacticalAI::FindClosestOperationUnit(CvPlot* pTarget, bool bSafeForRanged
 				bValidUnit = false;
 			}
 
-			// Wave 37: exact land-to-land area pre-reject when unit cannot embark
-			if(bValidUnit && !pTarget->isWater() && pLoopUnit->getDomainType() == DOMAIN_LAND && pLoopUnit->getArea() != pTarget->getArea() && !pLoopUnit->CanEverEmbark())
-			{
-				bValidUnit = false;
-			}
 			if(bValidUnit)
 			{
 				int iTurns = TurnsToReachTarget(pLoopUnit, pTarget, false /*bReusePaths*/, false /*bIgnoreUnits*/);

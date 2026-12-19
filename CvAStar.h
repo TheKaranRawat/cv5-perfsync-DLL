@@ -18,7 +18,6 @@
 #pragma		once
 
 #include	"CvAStarNode.h"
-#include <vector>
 
 class CvAStar;
 
@@ -332,13 +331,11 @@ protected:
 
 	CvAStarNode* m_pOpen;            // The open list
 	CvAStarNode* m_pOpenTail;        // The open list tail pointer (to speed up inserts)
-	CvAStarNode* m_pClosed;          // Unused (closed nodes are tracked in m_closedNodes)
+	CvAStarNode* m_pClosed;          // The closed list
 	CvAStarNode* m_pBest;            // The best node
 	CvAStarNode* m_pStackHead;		// The Push/Pop stack head
 
-	CvAStarNode* m_pNodePool;		// One contiguous, 64-byte aligned block holding every node (column-major: x * rows + y)
-	CvAStarNode** m_ppaaNodes;		// Per-column pointers into m_pNodePool
-	std::vector<CvAStarNode*> m_closedNodes;	// Closed nodes of the current search, so they can be reset without walking a linked list
+	CvAStarNode** m_ppaaNodes;
 
 	// Scratch buffers
 	void* m_pScratchPtr1;						// Will be cleared to NULL before each GeneratePath call
@@ -350,21 +347,25 @@ protected:
 
 inline int CvAStar::xRange(int iX)
 {
-	// Hex neighbours are at most one step outside the map, so avoid the hardware division in the common case
 	if(m_bWrapX)
 	{
 		if(iX < 0)
 		{
-			iX += m_iColumns;
-			return (iX < 0) ? (m_iColumns + (iX % m_iColumns)) : iX;
+			return (m_iColumns + (iX % m_iColumns));
 		}
 		else if(iX >= m_iColumns)
 		{
-			iX -= m_iColumns;
-			return (iX >= m_iColumns) ? (iX % m_iColumns) : iX;
+			return (iX % m_iColumns);
+		}
+		else
+		{
+			return iX;
 		}
 	}
-	return iX;
+	else
+	{
+		return iX;
+	}
 }
 
 
@@ -374,22 +375,37 @@ inline int CvAStar::yRange(int iY)
 	{
 		if(iY < 0)
 		{
-			iY += m_iRows;
-			return (iY < 0) ? (m_iRows + (iY % m_iRows)) : iY;
+			return (m_iRows + (iY % m_iRows));
 		}
 		else if(iY >= m_iRows)
 		{
-			iY -= m_iRows;
-			return (iY >= m_iRows) ? (iY % m_iRows) : iY;
+			return (iY % m_iRows);
+		}
+		else
+		{
+			return iY;
 		}
 	}
-	return iY;
+	else
+	{
+		return iY;
+	}
 }
 
 
 inline bool CvAStar::isValid(int iX, int iY)
 {
-	return ((unsigned int)iX < (unsigned int)m_iColumns) && ((unsigned int)iY < (unsigned int)m_iRows);
+	if((iX < 0) || (iX >= m_iColumns))
+	{
+		return false;
+	}
+
+	if((iY < 0) || (iY >= m_iRows))
+	{
+		return false;
+	}
+
+	return true;
 }
 
 

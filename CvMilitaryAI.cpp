@@ -2339,50 +2339,58 @@ void CvMilitaryAI::ScanForBarbarians()
 {
 	AI_PERF_FORMAT("Military-AI-perf.csv", ("ScanForBarbarians, Turn %03d, %s", GC.getGame().getElapsedGameTurns(), m_pPlayer->getCivilizationShortDescription()) );
 
+	int iPlotLoop;
+	CvPlot* pPlot;
+
 	m_iBarbarianCampCount = 0;
 	m_iVisibleBarbarianCount = 0;
 
-	const TeamTypes eTeam = m_pPlayer->getTeam();
-	const PlayerTypes eMyID = m_pPlayer->GetID();
-	const ImprovementTypes eBarbCamp = (ImprovementTypes)GC.getBARBARIAN_CAMP_IMPROVEMENT();
-	CvMap& kMap = GC.getMap();
-	const int iNumPlots = kMap.numPlots();
+	TeamTypes eTeam = m_pPlayer->getTeam();
 
-	for(int iPlotLoop = 0; iPlotLoop < iNumPlots; iPlotLoop++)
+	// Look at revealed Barbarian camps and visible units
+	for(iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
 	{
-		CvPlot* pPlot = kMap.plotByIndexUnchecked(iPlotLoop);
+		pPlot = GC.getMap().plotByIndexUnchecked(iPlotLoop);
 
 		if(pPlot->isRevealed(eTeam))
 		{
-			if(pPlot->getImprovementType() == eBarbCamp)
+			if(pPlot->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
 			{
 				m_iBarbarianCampCount++;
-				if(pPlot->getOwner() == eMyID)
+
+				// Count it as 10 camps if sitting inside our territory, that is annoying!
+				if(pPlot->getOwner() == m_pPlayer->GetID())
 				{
 					m_iBarbarianCampCount += 9;
 				}
+
+				// See how close it is to each of our cities, if less than 10 tiles, treat it as 5 camps
 				else
 				{
-					const int iPlotX = pPlot->getX();
-					const int iPlotY = pPlot->getY();
+					int iTolerableDistance = 10;
 					int iCityLoop;
-					for(CvCity* pLoopCity = m_pPlayer->firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iCityLoop))
+					CvCity *pLoopCity;
+					for(pLoopCity = m_pPlayer->firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iCityLoop))
 					{
-						if(plotDistance(pLoopCity->getX(), pLoopCity->getY(), iPlotX, iPlotY) < 10)
+						if (pLoopCity)
 						{
-							m_iBarbarianCampCount += 4;
-							break;
+							int iDist = plotDistance(pLoopCity->getX(), pLoopCity->getY(), pPlot->getX(), pPlot->getY());
+							if (iDist < iTolerableDistance)
+							{
+								m_iBarbarianCampCount += 4;
+								break;
+							}
 						}
 					}
 				}
 			}
+		}
 
-			if(pPlot->headUnitNode() != NULL && pPlot->isVisible(eTeam))
+		if(pPlot->isVisible(eTeam))
+		{
+			if(pPlot->plotCount(NULL, -1, -1, BARBARIAN_PLAYER, BARBARIAN_TEAM))
 			{
-				if(pPlot->plotCount(NULL, -1, -1, BARBARIAN_PLAYER, BARBARIAN_TEAM))
-				{
-					m_iVisibleBarbarianCount++;
-				}
+				m_iVisibleBarbarianCount++;
 			}
 		}
 	}
