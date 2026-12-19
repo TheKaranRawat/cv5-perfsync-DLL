@@ -9855,6 +9855,14 @@ int CvPlayer::calculateUnitProductionMaintenanceMod() const
 	return iMaintenanceMod;
 }
 
+// Supply is always taken from the difficulty the game is running at (except minors)
+static const CvHandicapInfo &GetSupplyHandicap(const CvPlayer &kPlayer)
+{
+    if (kPlayer.isMinorCiv())
+        return kPlayer.getHandicapInfo();
+    return GC.getGame().getHandicapInfo();
+}
+
 //	--------------------------------------------------------------------------------
 /// How many Units can we support for free without paying Production?
 int CvPlayer::GetNumUnitsSupplied() const
@@ -9863,49 +9871,44 @@ int CvPlayer::GetNumUnitsSupplied() const
 	iFreeUnits += GetNumUnitsSuppliedByCities();
 	iFreeUnits += GetNumUnitsSuppliedByPopulation();
 
-	if(!isMinorCiv() && !isHuman() && !IsAITeammateOfHuman())
-	{
-		int iMod = (100 + GC.getGame().getHandicapInfo().getAIUnitSupplyPercent());
-		iFreeUnits *= iMod;
-		iFreeUnits /= 100;
-	}
+	// if(!isMinorCiv() && !isHuman() && !IsAITeammateOfHuman())
+	// {
+	//	int iMod = (100 + GC.getGame().getHandicapInfo().getAIUnitSupplyPercent());
+	//	iFreeUnits *= iMod;
+	//	iFreeUnits /= 100;
+	// }
 
 	return iFreeUnits;
 }
 
-//	--------------------------------------------------------------------------------
+//  --------------------------------------------------------------------------------
 /// Units supplied from Difficulty Level
 int CvPlayer::GetNumUnitsSuppliedByHandicap() const
 {
 #if defined(MOD_TRAITS_EXTRA_SUPPLY)
-	// Don't need a test here for MOD_TRAITS_EXTRA_SUPPLY being enabled, as if it isn't GetExtraSupply() will return 0
-	return getHandicapInfo().getProductionFreeUnits() + m_pTraits->GetExtraSupply();
+    return GetSupplyHandicap(*this).getProductionFreeUnits() + m_pTraits->GetExtraSupply();
 #else
-	return getHandicapInfo().getProductionFreeUnits();
+    return GetSupplyHandicap(*this).getProductionFreeUnits();
 #endif
 }
 
-//	--------------------------------------------------------------------------------
-/// Units supplied from Difficulty Level
+//  --------------------------------------------------------------------------------
 int CvPlayer::GetNumUnitsSuppliedByCities() const
 {
 #if defined(MOD_TRAITS_EXTRA_SUPPLY)
-	// Don't need a test here for MOD_TRAITS_EXTRA_SUPPLY being enabled, as if it isn't GetExtraSupplyPerCity() will return 0
-	return (getHandicapInfo().getProductionFreeUnitsPerCity() + m_pTraits->GetExtraSupplyPerCity()) * getNumCities();
+    return (GetSupplyHandicap(*this).getProductionFreeUnitsPerCity() + m_pTraits->GetExtraSupplyPerCity()) * getNumCities();
 #else
-	return getHandicapInfo().getProductionFreeUnitsPerCity() * getNumCities();
+    return GetSupplyHandicap(*this).getProductionFreeUnitsPerCity() * getNumCities();
 #endif
 }
 
-//	--------------------------------------------------------------------------------
-/// Units supplied from Difficulty Level
+//  --------------------------------------------------------------------------------
 int CvPlayer::GetNumUnitsSuppliedByPopulation() const
 {
 #if defined(MOD_TRAITS_EXTRA_SUPPLY)
-	// Don't need a test here for MOD_TRAITS_EXTRA_SUPPLY being enabled, as if it isn't GetExtraSupplyPerPopulation() will return 0
-	return getTotalPopulation() * (getHandicapInfo().getProductionFreeUnitsPopulationPercent() + m_pTraits->GetExtraSupplyPerPopulation()) / 100;
+    return getTotalPopulation() * (GetSupplyHandicap(*this).getProductionFreeUnitsPopulationPercent() + m_pTraits->GetExtraSupplyPerPopulation()) / 100;
 #else
-	return getTotalPopulation() * getHandicapInfo().getProductionFreeUnitsPopulationPercent() / 100;
+    return getTotalPopulation() * GetSupplyHandicap(*this).getProductionFreeUnitsPopulationPercent() / 100;
 #endif
 }
 
