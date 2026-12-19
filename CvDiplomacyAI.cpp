@@ -6334,11 +6334,16 @@ void CvDiplomacyAI::DeclareWar(PlayerTypes ePlayer)
 #endif
 		if(!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == ePlayer)
 		{
+			// SendRequest shows it right away on the human's turn, otherwise queues it as a notification for the start of their turn
 #if defined(MOD_DIPLOMACY_STFU)
-			DisplayAILeaderMessage(GetPlayer()->GetID(), DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, ePlayer, LEADERHEAD_ANIM_DECLARE_WAR);
+			SendAILeaderMessage(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, ePlayer, LEADERHEAD_ANIM_DECLARE_WAR);
 #else
 			const char* strText = GetDiploStringForMessage(DIPLO_MESSAGE_DOW_ROOT, ePlayer);
-			gDLL->GameplayDiplomacyAILeaderMessage(GetPlayer()->GetID(), DIPLO_UI_STATE_AI_DECLARED_WAR, strText, LEADERHEAD_ANIM_DECLARE_WAR);
+#if defined(MOD_API_PLAYER_LOGS)
+			CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, strText, LEADERHEAD_ANIM_DECLARE_WAR);
+#else
+			CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, strText, LEADERHEAD_ANIM_DECLARE_WAR);
+#endif
 #endif
 		}
 #if defined(MOD_AI_MP_DIPLOMACY)
@@ -15110,8 +15115,14 @@ void CvDiplomacyAI::DoBulliedCityStateStatement(PlayerTypes ePlayer, DiploStatem
 
 						if(bActivePlayer)
 						{
+							// SendRequest shows it right away on the human's turn, otherwise queues it as a notification for the start of their turn
+							// (the leader shown is this AI; the original call passed ePlayer, the human, as the speaker)
 							strText = GetDiploStringForMessage(DIPLO_MESSAGE_DOW_GENERIC);
-							gDLL->GameplayDiplomacyAILeaderMessage(ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
+#if defined(MOD_API_PLAYER_LOGS)
+							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, DIPLO_MESSAGE_DOW_GENERIC, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
+#else
+							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
+#endif
 						}
 					}
 				}

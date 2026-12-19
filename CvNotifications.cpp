@@ -13,9 +13,7 @@
 #include "ICvDLLUserInterface.h"
 #include "CvEnumSerialization.h"
 #include "CvDllPlot.h"
-#if defined(MOD_AI_MP_DIPLOMACY)
 #include "CvDiplomacyRequests.h"
-#endif
 
 // Include this after all other headers.
 #include "LintFree.h"
@@ -1032,7 +1030,15 @@ void CvNotifications::Activate(Notification& notification)
 			}
 		} else {
 #endif
-		GC.GetEngineUserInterface()->OpenPlayerDealScreen((PlayerTypes) notification.m_iX);
+		if(notification.m_iY == -2)
+		{
+			// Queued AI request: open its leader screen now
+			GET_PLAYER(m_ePlayer).GetDiplomacyRequests()->ActivateRequestFrom((PlayerTypes) notification.m_iX);
+		}
+		else
+		{
+			GC.GetEngineUserInterface()->OpenPlayerDealScreen((PlayerTypes) notification.m_iX);
+		}
 #if defined(MOD_AI_MP_DIPLOMACY)
 		}
 #endif
@@ -1833,7 +1839,15 @@ bool CvNotifications::IsNotificationExpired(int iIndex)
 			}
 		} else {
 #endif
-		if(!pDeals->ProposedDealExists((PlayerTypes)(m_aNotifications[iIndex].m_iX),  m_ePlayer))
+		if(m_aNotifications[iIndex].m_iY == -2)
+		{
+			// Queued AI request: expires when the request is gone
+			if(!GET_PLAYER(m_ePlayer).GetDiplomacyRequests()->HasRequestFrom((PlayerTypes)(m_aNotifications[iIndex].m_iX)))
+			{
+				return true;
+			}
+		}
+		else if(!pDeals->ProposedDealExists((PlayerTypes)(m_aNotifications[iIndex].m_iX),  m_ePlayer))
 		{
 			return true;
 		}

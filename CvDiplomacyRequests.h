@@ -38,9 +38,9 @@ public:
 	bool HasPendingRequests() const;
 	bool HasActiveRequest() const;
 	bool HasActiveRequestFrom(PlayerTypes eFromPlayer) const;
-#if defined(MOD_AI_MP_DIPLOMACY)
 	bool HasRequestFrom(PlayerTypes eFromPlayer) const;
-#endif
+	void ActivateRequestFrom(PlayerTypes eFromPlayer);	// Open the leader screen for a queued AI request (called when its notification is clicked)
+	void SetLastRequestDeal(const CvDeal& kDeal);		// Attach the deal the UI should show to the request that was just added
 
 	void Update(void);
 	void BeginTurn(void);
@@ -70,6 +70,8 @@ public:
 		int							m_iTurn;			// internal use - which turn this event was created on
 		int							m_iLookupIndex;     // internal use - identifier to keep the connection between the ui and this system
 		int							m_iExtraGameData;
+		bool						m_bHasDeal;			// true if m_kDeal should be handed to the UI as the scratch deal
+		CvDeal						m_kDeal;
 	};
 
 	void Activate(Request& kRequest);

@@ -1,0 +1,361 @@
+diff --git a/CvDiplomacyAI.cpp b/CvDiplomacyAI.cpp
+index de75555..dd0c105 100644
+--- a/CvDiplomacyAI.cpp
++++ b/CvDiplomacyAI.cpp
+@@ -6334,11 +6334,16 @@ void CvDiplomacyAI::DeclareWar(PlayerTypes ePlayer)
+ #endif
+ 		if(!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == ePlayer)
+ 		{
++			// SendRequest shows it right away on the human's turn, otherwise queues it as a notification for the start of their turn
+ #if defined(MOD_DIPLOMACY_STFU)
+-			DisplayAILeaderMessage(GetPlayer()->GetID(), DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, ePlayer, LEADERHEAD_ANIM_DECLARE_WAR);
++			SendAILeaderMessage(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, ePlayer, LEADERHEAD_ANIM_DECLARE_WAR);
+ #else
+ 			const char* strText = GetDiploStringForMessage(DIPLO_MESSAGE_DOW_ROOT, ePlayer);
+-			gDLL->GameplayDiplomacyAILeaderMessage(GetPlayer()->GetID(), DIPLO_UI_STATE_AI_DECLARED_WAR, strText, LEADERHEAD_ANIM_DECLARE_WAR);
++#if defined(MOD_API_PLAYER_LOGS)
++			CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_ROOT, strText, LEADERHEAD_ANIM_DECLARE_WAR);
++#else
++			CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, strText, LEADERHEAD_ANIM_DECLARE_WAR);
++#endif
+ #endif
+ 		}
+ #if defined(MOD_AI_MP_DIPLOMACY)
+@@ -15110,8 +15115,14 @@ void CvDiplomacyAI::DoBulliedCityStateStatement(PlayerTypes ePlayer, DiploStatem
+ 
+ 						if(bActivePlayer)
+ 						{
++							// SendRequest shows it right away on the human's turn, otherwise queues it as a notification for the start of their turn
++							// (the leader shown is this AI; the original call passed ePlayer, the human, as the speaker)
+ 							strText = GetDiploStringForMessage(DIPLO_MESSAGE_DOW_GENERIC);
+-							gDLL->GameplayDiplomacyAILeaderMessage(ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
++#if defined(MOD_API_PLAYER_LOGS)
++							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, DIPLO_MESSAGE_DOW_GENERIC, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
++#else
++							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
++#endif
+ 						}
+ 					}
+ 				}
+diff --git a/CvDiplomacyRequests.cpp b/CvDiplomacyRequests.cpp
+index 7c87c38..4f873e4 100644
+--- a/CvDiplomacyRequests.cpp
++++ b/CvDiplomacyRequests.cpp
+@@ -66,6 +66,8 @@ void CvDiplomacyRequests::Request::Clear()
+ 	m_strMessage = "";
+ 	m_iTurn = -1;
+ 	m_iLookupIndex = -1;
++	m_bHasDeal = false;
++	m_kDeal.ClearItems();
+ }
+ 
+ /// Constructor
+@@ -118,6 +120,20 @@ void CvDiplomacyRequests::Read(FDataStream& kStream)
+ 		{
+ 			m_aRequests.push_back(Request());
+ 			kStream >> m_aRequests.back();
++			m_aRequests.back().m_bHasDeal = false;
++		}
++
++		// Version 2: the deals attached to queued AI requests
++		if(uiVersion >= 2)
++		{
++			for(RequestList::iterator i = m_aRequests.begin(); i != m_aRequests.end(); ++i)
++			{
++				kStream >> i->m_bHasDeal;
++				if(i->m_bHasDeal)
++				{
++					kStream >> i->m_kDeal;
++				}
++			}
+ 		}
+ 	}
+ }
+@@ -126,7 +142,7 @@ void CvDiplomacyRequests::Read(FDataStream& kStream)
+ void CvDiplomacyRequests::Write(FDataStream& kStream) const
+ {
+ 	// Current version number
+-	uint uiVersion = 1;
++	uint uiVersion = 2;
+ 	kStream << uiVersion;
+ 	MOD_SERIALIZE_INIT_WRITE(kStream);
+ 
+@@ -139,6 +155,16 @@ void CvDiplomacyRequests::Write(FDataStream& kStream) const
+ 	{
+ 		kStream << (*i);
+ 	}
++
++	// Version 2: the deals attached to queued AI requests
++	for(RequestList::const_iterator i = m_aRequests.begin(); i != m_aRequests.end(); ++i)
++	{
++		kStream << i->m_bHasDeal;
++		if(i->m_bHasDeal)
++		{
++			kStream << i->m_kDeal;
++		}
++	}
+ }
+ 
+ //	----------------------------------------------------------------------------
+@@ -166,18 +192,26 @@ void CvDiplomacyRequests::Update(void)
+ #endif
+ 	if(m_aRequests.size() && m_ePlayer == eActivePlayer && GET_PLAYER(eActivePlayer).isTurnActive())
+ 	{
+-		CvDiplomacyRequests::Request& kRequest = m_aRequests.front();
+-
+-		// Make sure the player this is from is still alive.
+-		if(kRequest.m_eFromPlayer != NO_PLAYER && GET_PLAYER(kRequest.m_eFromPlayer).isAlive())
++		for(RequestList::iterator it = m_aRequests.begin(); it != m_aRequests.end(); ++it)
+ 		{
++			CvDiplomacyRequests::Request& kRequest = *it;
++
++			// Requests from AI players are shown as a notification (see BeginTurn) and opened on click (see ActivateRequestFrom)
++			if(kRequest.m_eFromPlayer == NO_PLAYER || !GET_PLAYER(kRequest.m_eFromPlayer).isHuman())
++				continue;
++
++			// Make sure the player this is from is still alive.
++			if(GET_PLAYER(kRequest.m_eFromPlayer).isAlive())
++			{
+ #if defined(MOD_API_PLAYER_LOGS)
+-			Send(kRequest.m_eFromPlayer, kRequest.m_eDiploType, kRequest.m_eDiploMessageType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
++				Send(kRequest.m_eFromPlayer, kRequest.m_eDiploType, kRequest.m_eDiploMessageType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
+ #else
+-			Send(kRequest.m_eFromPlayer, kRequest.m_eDiploType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
++				Send(kRequest.m_eFromPlayer, kRequest.m_eDiploType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
+ #endif
++			}
++			m_aRequests.erase(it);
++			break;
+ 		}
+-		m_aRequests.pop_front();
+ 	}
+ #if defined(MOD_AI_MP_DIPLOMACY)
+ 	}
+@@ -204,7 +238,25 @@ void CvDiplomacyRequests::BeginTurn(void)
+ 		}
+ 	} else 
+ #endif
+-	m_eNextAIPlayer = (PlayerTypes)0;
++	{
++		m_eNextAIPlayer = (PlayerTypes)0;
++
++		// Queued AI requests become notifications instead of popping up the leader screen
++		CvNotifications* pNotifications = GET_PLAYER(m_ePlayer).GetNotifications();
++		if(pNotifications)
++		{
++			for(RequestList::iterator iter = m_aRequests.begin(); iter != m_aRequests.end(); ++iter)
++			{
++				if(iter->m_iLookupIndex < 0 && iter->m_eFromPlayer != NO_PLAYER && !GET_PLAYER(iter->m_eFromPlayer).isHuman())
++				{
++					CvPlayer& kFrom = GET_PLAYER(iter->m_eFromPlayer);
++					CvString leaderMessage = CvString::format("%s: %s", kFrom.getName(), iter->m_strMessage.GetCString());
++					// iY == -2 marks this as a queued AI request (see CvNotifications)
++					iter->m_iLookupIndex = pNotifications->Add(NOTIFICATION_PLAYER_DEAL_RECEIVED, leaderMessage.GetCString(), kFrom.getCivilizationDescription(), iter->m_eFromPlayer, -2, -1, -1);
++				}
++			}
++		}
++	}
+ }
+ 
+ //	----------------------------------------------------------------------------
+@@ -232,7 +284,25 @@ void CvDiplomacyRequests::EndTurn(void)
+ 		}
+ 	} else
+ #endif
+-	m_eNextAIPlayer = NO_PLAYER;
++	{
++		m_eNextAIPlayer = NO_PLAYER;
++
++		// Unanswered AI requests expire at the end of the turn
++		RequestList::iterator iter = m_aRequests.begin();
++		while(iter != m_aRequests.end())
++		{
++			if(iter->m_eFromPlayer != NO_PLAYER && GET_PLAYER(iter->m_eFromPlayer).isHuman())
++			{
++				++iter;
++				continue;
++			}
++			if(iter->m_iLookupIndex >= 0)
++			{
++				GET_PLAYER(m_ePlayer).GetNotifications()->Dismiss(iter->m_iLookupIndex, false);
++			}
++			iter = m_aRequests.erase(iter);
++		}
++	}
+ }
+ 
+ //	----------------------------------------------------------------------------
+@@ -382,7 +452,6 @@ bool CvDiplomacyRequests::HasActiveRequestFrom(PlayerTypes eFromPlayer) const
+ 	return m_bRequestActive && m_bRequestActiveFromPlayer == eFromPlayer;
+ }
+ 
+-#if defined(MOD_AI_MP_DIPLOMACY)
+ //	----------------------------------------------------------------------------
+ bool CvDiplomacyRequests::HasRequestFrom(PlayerTypes eFromPlayer) const
+ {
+@@ -394,7 +463,55 @@ bool CvDiplomacyRequests::HasRequestFrom(PlayerTypes eFromPlayer) const
+ 
+ 	return false;
+ }
++
++//	----------------------------------------------------------------------------
++void CvDiplomacyRequests::SetLastRequestDeal(const CvDeal& kDeal)
++{
++	if(!m_aRequests.empty())
++	{
++		m_aRequests.back().m_kDeal = kDeal;
++		m_aRequests.back().m_bHasDeal = true;
++	}
++}
++
++//	----------------------------------------------------------------------------
++//	The player clicked the notification of a queued AI request: open the leader screen for it now
++void CvDiplomacyRequests::ActivateRequestFrom(PlayerTypes eFromPlayer)
++{
++	if(HasActiveRequest())
++		return;
++
++	for(RequestList::iterator iter = m_aRequests.begin(); iter != m_aRequests.end(); ++iter)
++	{
++		if(iter->m_eFromPlayer != eFromPlayer)
++			continue;
++
++		Request kRequest = *iter;
++		m_aRequests.erase(iter);
++
++		if(kRequest.m_iLookupIndex >= 0)
++		{
++			GET_PLAYER(m_ePlayer).GetNotifications()->Dismiss(kRequest.m_iLookupIndex, false);
++		}
++
++		if(GET_PLAYER(eFromPlayer).isAlive())
++		{
++			// If the AI attached a deal, hand it to the UI as the scratch deal
++			if(kRequest.m_bHasDeal)
++			{
++				auto_ptr<ICvDeal1> pDeal = GC.WrapDealPointer(&kRequest.m_kDeal);
++				GC.GetEngineUserInterface()->SetScratchDeal(pDeal.get());
++			}
++
++#if defined(MOD_API_PLAYER_LOGS)
++			Send(eFromPlayer, kRequest.m_eDiploType, kRequest.m_eDiploMessageType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
++#else
++			Send(eFromPlayer, kRequest.m_eDiploType, kRequest.m_strMessage, kRequest.m_eAnimationType, kRequest.m_iExtraGameData);
+ #endif
++		}
++		return;
++	}
++}
+ 
+ //	----------------------------------------------------------------------------
+ //	Send a request from a player to another player.
+@@ -439,9 +556,10 @@ void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPl
+ #endif
+ 		} else {
+ #endif
+-		if(!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == eToPlayer)
++		if(!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == eToPlayer && kPlayer.isTurnActive())
+ 		{
+-			// Target is the active player, just send it right now
++			// Target is the active player and it is their turn, just send it right now
++			// (otherwise it is queued and shown as a notification when their turn starts)
+ #if defined(MOD_API_PLAYER_LOGS)
+ 			pkDiploRequests->Send(eFromPlayer, eDiploType, eDiploMessage, pszMessage, eAnimationType, iExtraGameData);
+ #else
+@@ -495,7 +613,22 @@ void CvDiplomacyRequests::SendDealRequest(PlayerTypes eFromPlayer, PlayerTypes e
+ 	} else {
+ #endif
+ 	// Deals must currently happen on the active player's turn...
+-	if(GC.getGame().getActivePlayer() == eToPlayer)
++	if(GC.getGame().getActivePlayer() == eToPlayer && !GET_PLAYER(eToPlayer).isTurnActive())
++	{
++		// Not the human's turn: queue the request and keep a copy of the deal on it.
++		// It becomes a notification at the start of their turn.
++		CvDiplomacyRequests* pkDiploRequests = GET_PLAYER(eToPlayer).GetDiplomacyRequests();
++		if(pkDiploRequests && pkDeal)
++		{
++#if defined(MOD_API_PLAYER_LOGS)
++			pkDiploRequests->Add(eFromPlayer, eDiploType, eDiploMessage, pszMessage, eAnimationType, -1);
++#else
++			pkDiploRequests->Add(eFromPlayer, eDiploType, pszMessage, eAnimationType, -1);
++#endif
++			pkDiploRequests->SetLastRequestDeal(*pkDeal);
++		}
++	}
++	else if(GC.getGame().getActivePlayer() == eToPlayer)
+ 	{
+ // CUSTOMLOG("STFU@%i: Deal request from player %i", GC.getGame().getGameTurn(), eFromPlayer);
+ 		auto_ptr<ICvDeal1> pDeal = GC.WrapDealPointer(pkDeal);
+diff --git a/CvDiplomacyRequests.h b/CvDiplomacyRequests.h
+index c04af69..1ecf026 100644
+--- a/CvDiplomacyRequests.h
++++ b/CvDiplomacyRequests.h
+@@ -38,9 +38,9 @@ public:
+ 	bool HasPendingRequests() const;
+ 	bool HasActiveRequest() const;
+ 	bool HasActiveRequestFrom(PlayerTypes eFromPlayer) const;
+-#if defined(MOD_AI_MP_DIPLOMACY)
+ 	bool HasRequestFrom(PlayerTypes eFromPlayer) const;
+-#endif
++	void ActivateRequestFrom(PlayerTypes eFromPlayer);	// Open the leader screen for a queued AI request (called when its notification is clicked)
++	void SetLastRequestDeal(const CvDeal& kDeal);		// Attach the deal the UI should show to the request that was just added
+ 
+ 	void Update(void);
+ 	void BeginTurn(void);
+@@ -70,6 +70,8 @@ public:
+ 		int							m_iTurn;			// internal use - which turn this event was created on
+ 		int							m_iLookupIndex;     // internal use - identifier to keep the connection between the ui and this system
+ 		int							m_iExtraGameData;
++		bool						m_bHasDeal;			// true if m_kDeal should be handed to the UI as the scratch deal
++		CvDeal						m_kDeal;
+ 	};
+ 
+ 	void Activate(Request& kRequest);
+diff --git a/CvNotifications.cpp b/CvNotifications.cpp
+index a9a38d3..828a0bc 100644
+--- a/CvNotifications.cpp
++++ b/CvNotifications.cpp
+@@ -13,9 +13,7 @@
+ #include "ICvDLLUserInterface.h"
+ #include "CvEnumSerialization.h"
+ #include "CvDllPlot.h"
+-#if defined(MOD_AI_MP_DIPLOMACY)
+ #include "CvDiplomacyRequests.h"
+-#endif
+ 
+ // Include this after all other headers.
+ #include "LintFree.h"
+@@ -1032,7 +1030,15 @@ void CvNotifications::Activate(Notification& notification)
+ 			}
+ 		} else {
+ #endif
+-		GC.GetEngineUserInterface()->OpenPlayerDealScreen((PlayerTypes) notification.m_iX);
++		if(notification.m_iY == -2)
++		{
++			// Queued AI request: open its leader screen now
++			GET_PLAYER(m_ePlayer).GetDiplomacyRequests()->ActivateRequestFrom((PlayerTypes) notification.m_iX);
++		}
++		else
++		{
++			GC.GetEngineUserInterface()->OpenPlayerDealScreen((PlayerTypes) notification.m_iX);
++		}
+ #if defined(MOD_AI_MP_DIPLOMACY)
+ 		}
+ #endif
+@@ -1833,7 +1839,15 @@ bool CvNotifications::IsNotificationExpired(int iIndex)
+ 			}
+ 		} else {
+ #endif
+-		if(!pDeals->ProposedDealExists((PlayerTypes)(m_aNotifications[iIndex].m_iX),  m_ePlayer))
++		if(m_aNotifications[iIndex].m_iY == -2)
++		{
++			// Queued AI request: expires when the request is gone
++			if(!GET_PLAYER(m_ePlayer).GetDiplomacyRequests()->HasRequestFrom((PlayerTypes)(m_aNotifications[iIndex].m_iX)))
++			{
++				return true;
++			}
++		}
++		else if(!pDeals->ProposedDealExists((PlayerTypes)(m_aNotifications[iIndex].m_iX),  m_ePlayer))
+ 		{
+ 			return true;
+ 		}

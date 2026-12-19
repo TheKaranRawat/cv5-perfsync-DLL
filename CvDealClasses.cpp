@@ -3352,6 +3352,8 @@ void CvGameDeals::DoTurn()
 
 					bSomethingChanged = true;
 					// ... existing code unchanged ...
+					eFromPlayer = itemIter->m_eFromPlayer;
+					eToPlayer = it->GetOtherPlayer(eFromPlayer);
 					DoEndTradedItem(&*itemIter, eToPlayer, false);
 				}
 			}
