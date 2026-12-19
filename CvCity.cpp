@@ -1535,17 +1535,22 @@ void CvCity::PreKill()
 
 	clearCombat();
 
-	// Could also be non-garrisoned units here that we need to show
-	CvUnit* pLoopUnit;
-	for(int iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+	// Could also be non-garrisoned units here that we need to show (Zen5 Wave 17: O(U) headUnitNode)
+	const IDInfo* pCityUnitNode = pPlot->headUnitNode();
+	const PlayerTypes eCityOwner = getOwner();
+	const TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
+	while(pCityUnitNode != NULL)
 	{
-		pLoopUnit = pPlot->getUnitByIndex(iUnitLoop);
-
-		// Only show units that belong to this city's owner - that way we don't show units on EVERY city capture (since the old city is deleted in this case)
-		if(getOwner() == pLoopUnit->getOwner())
+		const IDInfo kUnitInfo = *pCityUnitNode;
+		pCityUnitNode = pPlot->nextUnitNode(pCityUnitNode);
+		if(kUnitInfo.eOwner == eCityOwner)
 		{
-			auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
-			gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(GC.getGame().getActiveTeam(),true) /*bVisible*/);
+			CvUnit* pLoopUnit = ::getUnit(kUnitInfo);
+			if(pLoopUnit != NULL)
+			{
+				auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+				gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(eActiveTeam,true) /*bVisible*/);
+			}
 		}
 	}
 

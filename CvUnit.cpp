@@ -5700,12 +5700,13 @@ bool CvUnit::canHeal(const CvPlot* pPlot, bool bTestVisible) const
 				int iBestDefenderValue = 0;
 				int iBestDefenderID = 0;
 
-				for(int iUnitLoop = 0; iUnitLoop < plot()->getNumUnits(); iUnitLoop++)
-				{
-					pUnit = plot()->getUnitByIndex(iUnitLoop);
-
-					// Only check land Units vs one another, Naval Units vs one another, etc.
-					if(pUnit->getDomainType() == getDomainType())
+			// Zen5 Wave 27: O(U) linked-list walk instead of O(U^2) getUnitByIndex
+			CvPlot* pMyPlot = plot();
+			const DomainTypes eMyDomain = getDomainType();
+			for(IDInfo* pUnitNode = pMyPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pMyPlot->nextUnitNode(pUnitNode))
+			{
+				pUnit = ::getUnit(*pUnitNode);
+				if(pUnit != NULL && pUnit->getDomainType() == eMyDomain)
 					{
 						if(pUnit->GetBaseCombatStrength() > iBestDefenderValue)
 						{
@@ -9753,28 +9754,32 @@ bool CvUnit::repairFleet()
 	if(!canRepairFleet(pPlot))
 		return false;
 
-	// Do the repairing - first this hex
-	int iUnitLoop;
-	for (iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+	// Zen5 Wave 27: O(U) linked-list walk + owner pre-filter in repairFleet
+	const PlayerTypes eMyOwner = getOwner();
+	for(IDInfo* pUnitNode = pPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pPlot->nextUnitNode(pUnitNode))
 	{
-		CvUnit *pUnit = pPlot->getUnitByIndex(iUnitLoop);
-		if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+		if(pUnitNode->eOwner != eMyOwner) continue;
+		CvUnit *pUnit = ::getUnit(*pUnitNode);
+		if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
 		{
 			pUnit->changeDamage(-pUnit->getDamage());
 		}
 	}
 
 	// And then all adjacent
+	const int iMyX = getX();
+	const int iMyY = getY();
 	for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		CvPlot *pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
+		CvPlot *pAdjacentPlot = plotDirection(iMyX, iMyY, ((DirectionTypes)iI));
 
 		if(pAdjacentPlot != NULL)
 		{
-			for (iUnitLoop = 0; iUnitLoop < pAdjacentPlot->getNumUnits(); iUnitLoop++)
-			{	
-				CvUnit *pUnit = pAdjacentPlot->getUnitByIndex(iUnitLoop);
-				if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+			for(IDInfo* pUnitNode = pAdjacentPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pAdjacentPlot->nextUnitNode(pUnitNode))
+			{
+				if(pUnitNode->eOwner != eMyOwner) continue;
+				CvUnit *pUnit = ::getUnit(*pUnitNode);
+				if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
 				{
 					pUnit->changeDamage(-pUnit->getDamage());
 				}
@@ -15125,38 +15130,28 @@ int CvUnit::GetNumSpecificEnemyUnitsAdjacent(const CvUnit* pUnitToExclude, const
 /// Is there a friendly Unit adjacent to us?
 bool CvUnit::IsFriendlyUnitAdjacent(bool bCombatUnit) const
 {
-	CvPlot* pLoopPlot;
-	IDInfo* pUnitNode;
-
-	CvUnit* pLoopUnit;
-
-	CvPlot* pPlot = plot();
-
-	TeamTypes eTeam = getTeam();
+	// Zen5 Wave 21: hoist coords/area/team and pre-filter unit owner team before ::getUnit()
+	const int iMyX = getX();
+	const int iMyY = getY();
+	const int iMyArea = plot()->getArea();
+	const TeamTypes eTeam = getTeam();
 
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		pLoopPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pLoopPlot != NULL)
+		CvPlot* pLoopPlot = plotDirection(iMyX, iMyY, ((DirectionTypes)iI));
+		if(pLoopPlot != NULL && pLoopPlot->getArea() == iMyArea)
 		{
-			// Must be in same area
-			if(pLoopPlot->getArea() == pPlot->getArea())
+			const IDInfo* pUnitNode = pLoopPlot->headUnitNode();
+			while(pUnitNode != NULL)
 			{
-				pUnitNode = pLoopPlot->headUnitNode();
-
-				while(pUnitNode != NULL)
+				const IDInfo kInfo = *pUnitNode;
+				pUnitNode = pLoopPlot->nextUnitNode(pUnitNode);
+				if(kInfo.eOwner >= 0 && kInfo.eOwner < MAX_PLAYERS && GET_PLAYER(kInfo.eOwner).getTeam() == eTeam)
 				{
-					pLoopUnit = ::getUnit(*pUnitNode);
-					pUnitNode = pLoopPlot->nextUnitNode(pUnitNode);
-
-					if(pLoopUnit && pLoopUnit->getTeam() == eTeam)
+					const CvUnit* pLoopUnit = ::getUnit(kInfo);
+					if(pLoopUnit && (!bCombatUnit || pLoopUnit->IsCombatUnit()))
 					{
-						// Combat Unit?
-						if(!bCombatUnit || pLoopUnit->IsCombatUnit())
-						{
-							return true;
-						}
+						return true;
 					}
 				}
 			}
@@ -19308,47 +19303,32 @@ bool CvUnit::IsNearSapper(const CvCity* pTargetCity) const
 		return false;
 	}
 
-	int iSapperRange = GC.getSAPPER_BONUS_RANGE();
+	// Zen5 Wave 21: hoist coords/owner/domain and check owner BEFORE ::getUnit()
+	const int iSapperRange = GC.getSAPPER_BONUS_RANGE();
+	const int iMyX = getX();
+	const int iMyY = getY();
+	const PlayerTypes eMyOwner = getOwner();
+	const DomainTypes eMyDomain = getDomainType();
 
-	CvPlot* pLoopPlot;
-	IDInfo* pUnitNode;
-	CvUnit* pLoopUnit;
-
-	// Look around this Unit to see if there's a Sapper nearby
 	for(int iX = -iSapperRange; iX <= iSapperRange; iX++)
 	{
 		for(int iY = -iSapperRange; iY <= iSapperRange; iY++)
 		{
-			pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iX, iY, iSapperRange);
-
+			if(iX == 0 && iY == 0) continue;
+			CvPlot* pLoopPlot = plotXYWithRangeCheck(iMyX, iMyY, iX, iY, iSapperRange);
 			if(pLoopPlot != NULL)
 			{
-				// Units in our plot do not count
-				if (pLoopPlot->getX() == getX() && pLoopPlot->getY() == getY())
-					continue;
-
-				// If there are Units here, loop through them
-				if(pLoopPlot->getNumUnits() > 0)
+				const IDInfo* pUnitNode = pLoopPlot->headUnitNode();
+				while(pUnitNode != NULL)
 				{
-					pUnitNode = pLoopPlot->headUnitNode();
-
-					while(pUnitNode != NULL)
+					const IDInfo kInfo = *pUnitNode;
+					pUnitNode = pLoopPlot->nextUnitNode(pUnitNode);
+					if(kInfo.eOwner == eMyOwner)
 					{
-						pLoopUnit = ::getUnit(*pUnitNode);
-						pUnitNode = pLoopPlot->nextUnitNode(pUnitNode);
-
-						// Owned by us
-						if(pLoopUnit && pLoopUnit->getOwner() == getOwner())
+						const CvUnit* pLoopUnit = ::getUnit(kInfo);
+						if(pLoopUnit && pLoopUnit->getDomainType() == eMyDomain && pLoopUnit->IsSappingCity(pTargetCity))
 						{
-							// Sapper unit
-							if(pLoopUnit->IsSappingCity(pTargetCity))
-							{
-								// Must be same domain
-								if(pLoopUnit->getDomainType() == getDomainType())
-								{
-									return true;
-								}
-							}
+							return true;
 						}
 					}
 				}

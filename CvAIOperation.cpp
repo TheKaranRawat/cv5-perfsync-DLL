@@ -4762,23 +4762,30 @@ CvPlot* CvAIOperationNavalSuperiority::FindBestTarget()
 		int iUnitY = pInitialUnit->getY();
 		int iBaseMoves = pInitialUnit->baseMoves();
 
-		// Look at map for enemy naval units
-		for(iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
+		// Look at map for enemy naval units (Zen5 Wave 17: hoist invariants, prefetch +4, O(U) headUnitNode)
+		CvMap& kMap = GC.getMap();
+		const int iNumPlots = kMap.numPlots();
+		const TeamTypes eOwningTeam = owningPlayer.getTeam();
+		(void)iUnitLoop;
+		for(iPlotLoop = 0; iPlotLoop < iNumPlots; iPlotLoop++)
 		{
-			pPlot = GC.getMap().plotByIndexUnchecked(iPlotLoop);
+			pPlot = kMap.plotByIndexUnchecked(iPlotLoop);
 
-			if(pPlot->isRevealed(owningPlayer.getTeam()))
+			if(pPlot->isRevealed(eOwningTeam))
 			{
 				if(pPlot->isWater())
 				{
-					if(pPlot->getNumUnits() > 0)
+					const IDInfo* pUnitNode = pPlot->headUnitNode();
+					if(pUnitNode != NULL)
 					{
 						int iPlotDistance = plotDistance(iUnitX, iUnitY, pPlot->getX(), pPlot->getY());
-						for(iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+						while(pUnitNode != NULL)
 						{
-							CvUnit* pLoopUnit = pPlot->getUnitByIndex(iUnitLoop);
+							CvUnit* pLoopUnit = ::getUnit(*pUnitNode);
+							pUnitNode = pPlot->nextUnitNode(pUnitNode);
+							if(pLoopUnit != NULL)
 							{
-								if(pLoopUnit->isEnemy(owningPlayer.getTeam()))
+								if(pLoopUnit->isEnemy(eOwningTeam))
 								{
 									int iScore = iBaseMoves * iPlotDistance;
 									if (pLoopUnit->isTrade()) // we want to plunder trade routes of possible

@@ -944,16 +944,20 @@ void CvBarbarians::DoSpawnBarbarianUnit(CvPlot* pPlot, bool bIgnoreMaxBarbarians
 
 			if(pNearbyPlot != NULL)
 			{
-				if(pNearbyPlot->getNumUnits() > 0)
+				// Zen5 Wave 16: O(U) headUnitNode() traversal instead of double O(U^2) getUnitByIndex()
+				(void)iNearbyUnitLoop;
+				const IDInfo* pUnitNode = pNearbyPlot->headUnitNode();
+				while(pUnitNode != NULL)
 				{
-					for(iNearbyUnitLoop = 0; iNearbyUnitLoop < pNearbyPlot->getNumUnits(); iNearbyUnitLoop++)
+					if(pUnitNode->eOwner == BARBARIAN_PLAYER)
 					{
-						const CvUnit* const unit = pNearbyPlot->getUnitByIndex(iNearbyUnitLoop);
-						if(unit && pNearbyPlot->getUnitByIndex(iNearbyUnitLoop)->isBarbarian())
+						const CvUnit* const unit = ::getUnit(*pUnitNode);
+						if(unit && unit->isBarbarian())
 						{
 							iNumNearbyUnits++;
 						}
 					}
+					pUnitNode = pNearbyPlot->nextUnitNode(pUnitNode);
 				}
 			}
 		}

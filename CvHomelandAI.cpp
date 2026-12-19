@@ -4182,10 +4182,13 @@ void CvHomelandAI::ExecuteProphetMoves()
 					bool bSkipCity = false;
 
 					CvPlot* pTarget = pLoopCity->plot();
-					for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+					const IDInfo* pUnitNode = pTarget->headUnitNode();
+					while(pUnitNode != NULL)
 					{
+						CvUnit* pTargetUnit = ::getUnit(*pUnitNode);
+						pUnitNode = pTarget->nextUnitNode(pUnitNode);
 						// Don't go here if a civilian is already present
-						if(!pTarget->getUnitByIndex(iUnitLoop)->IsCombatUnit())
+						if(pTargetUnit && !pTargetUnit->IsCombatUnit())
 						{
 							bSkipCity = true;
 							break;
@@ -4437,18 +4440,19 @@ void CvHomelandAI::ExecuteGeneralMoves()
 				bool bSkipCity = false;
 
 				CvPlot* pTarget = pLoopCity->plot();
-				for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+				const IDInfo* pUnitNode = pTarget->headUnitNode();
+				while(pUnitNode != NULL)
 				{
-					// Don't go here if a general or admiral is already present
-					if(pTarget->getUnitByIndex(iUnitLoop)->AI_getUnitAIType() == UNITAI_GENERAL)
+					CvUnit* pTargetUnit = ::getUnit(*pUnitNode);
+					pUnitNode = pTarget->nextUnitNode(pUnitNode);
+					if(pTargetUnit)
 					{
-						bSkipCity = true;
-						break;
-					}
-					else if(pTarget->getUnitByIndex(iUnitLoop)->AI_getUnitAIType() == UNITAI_ADMIRAL)
-					{
-						bSkipCity = true;
-						break;
+						const UnitAITypes eUnitAI = pTargetUnit->AI_getUnitAIType();
+						if(eUnitAI == UNITAI_GENERAL || eUnitAI == UNITAI_ADMIRAL)
+						{
+							bSkipCity = true;
+							break;
+						}
 					}
 				}
 
@@ -4562,19 +4566,24 @@ void CvHomelandAI::ExecuteAdmiralMoves()
 			// Don't go here if a different general or admiral is already present
 			bool bSkipCity = false;
 			CvPlot* pTarget = pLoopCity->plot();
-			for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+			const int iMyUnitID = pUnit->GetID();
+			const IDInfo* pUnitNode = pTarget->headUnitNode();
+			while(pUnitNode != NULL)
 			{
-				CvUnit *pLoopUnit = pTarget->getUnitByIndex(iUnitLoop);
-				if(pLoopUnit->AI_getUnitAIType() == UNITAI_GENERAL && pLoopUnit->GetID() != pUnit->GetID())
+				if(pUnitNode->iID != iMyUnitID)
 				{
-					bSkipCity = true;
-					break;
+					CvUnit* pLoopUnit = ::getUnit(*pUnitNode);
+					if(pLoopUnit)
+					{
+						const UnitAITypes eUnitAI = pLoopUnit->AI_getUnitAIType();
+						if(eUnitAI == UNITAI_GENERAL || eUnitAI == UNITAI_ADMIRAL)
+						{
+							bSkipCity = true;
+							break;
+						}
+					}
 				}
-				else if(pLoopUnit->AI_getUnitAIType() == UNITAI_ADMIRAL && pLoopUnit->GetID() != pUnit->GetID())
-				{
-					bSkipCity = true;
-					break;
-				}
+				pUnitNode = pTarget->nextUnitNode(pUnitNode);
 			}
 			if(bSkipCity)
 			{

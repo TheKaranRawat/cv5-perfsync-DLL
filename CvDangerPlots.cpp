@@ -128,6 +128,13 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 				continue;
 			}
 
+			// A unit without combat strength can never add danger (AssignUnitDangerValue() exits immediately for it),
+			// so don't walk its whole movement range just to find that out for every plot
+			if(pLoopUnit->GetBaseCombatStrengthConsideringDamage() <= 0)
+			{
+				continue;
+			}
+
 			int iRange = pLoopUnit->baseMoves();
 			if(pLoopUnit->canRangeStrike())
 			{

@@ -19,9 +19,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	int iMoveDenominator = GC.getMOVE_DENOMINATOR();
 	bool bRiverCrossing = pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot));
 	FeatureTypes eFeature = pToPlot->getFeatureType();
-	CvFeatureInfo* pFeatureInfo = (eFeature > NO_FEATURE) ? GC.getFeatureInfo(eFeature) : 0;
 	TerrainTypes eTerrain = pToPlot->getTerrainType();
-	CvTerrainInfo* pTerrainInfo = (eTerrain > NO_TERRAIN) ? GC.getTerrainInfo(eTerrain) : 0;
 
 	if(bIgnoreTerrainCost || (bFasterAlongRiver && pToPlot->isRiver()) || (bFasterInHills && pToPlot->isHills()))
 	{
@@ -29,7 +27,16 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	}
 	else
 	{
-		iRegularCost = ((eFeature == NO_FEATURE) ? (pTerrainInfo ? pTerrainInfo->getMovementCost() : 0) : (pFeatureInfo ? pFeatureInfo->getMovementCost() : 0));
+		if(eFeature == NO_FEATURE)
+		{
+			CvTerrainInfo* pTerrainInfo = (eTerrain > NO_TERRAIN) ? GC.getTerrainInfo(eTerrain) : 0;
+			iRegularCost = pTerrainInfo ? pTerrainInfo->getMovementCost() : 0;
+		}
+		else
+		{
+			CvFeatureInfo* pFeatureInfo = (eFeature > NO_FEATURE) ? GC.getFeatureInfo(eFeature) : 0;
+			iRegularCost = pFeatureInfo ? pFeatureInfo->getMovementCost() : 0;
+		}
 
 		// Hill cost, except for when a City is present here, then it just counts as flat land
 		if((PlotTypes)pToPlot->getPlotType() == PLOT_HILLS && !pToPlot->isCity())
@@ -78,7 +85,7 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 
 	iRegularCost = std::min(iRegularCost, (iBaseMoves * iMoveDenominator));
 
-	if(pFromPlot->isValidRoute(pUnit) && pToPlot->isValidRoute(pUnit) && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
+	if(pFromPlot->getRouteType() != NO_ROUTE && pToPlot->getRouteType() != NO_ROUTE && pFromPlot->isValidRoute(pUnit) && pToPlot->isValidRoute(pUnit) && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
 	{
 		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(pFromPlot->getRouteType());
 		CvAssert(pFromRouteInfo != NULL);
@@ -108,22 +115,16 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
 	}
 
 	TeamTypes eTeam = pToPlot->getTeam();
-	if(eTeam != NO_TEAM)
+	if(eTeam != NO_TEAM && eTeam != eUnitTeam && !pToPlot->isWater() && pUnit->getDomainType() == DOMAIN_LAND)
 	{
 		CvTeam* pPlotTeam = &GET_TEAM(eTeam);
 		CvPlayer* pPlotPlayer = &GET_PLAYER(pToPlot->getOwner());
 
 		// Great Wall increases movement cost by 1
-		if(pPlotTeam->isBorderObstacle() || pPlotPlayer->isBorderObstacle())
+		// Don't apply penalty to OUR team or teams we've given open borders to
+		if((pPlotTeam->isBorderObstacle() || pPlotPlayer->isBorderObstacle()) && !pPlotTeam->IsAllowsOpenBordersToTeam(eUnitTeam))
 		{
-			if(!pToPlot->isWater() && pUnit->getDomainType() == DOMAIN_LAND)
-			{
-				// Don't apply penalty to OUR team or teams we've given open borders to
-				if(eUnitTeam != eTeam && !pPlotTeam->IsAllowsOpenBordersToTeam(eUnitTeam))
-				{
-					iRegularCost += iMoveDenominator;
-				}
-			}
+			iRegularCost += iMoveDenominator;
 		}
 	}
 }
@@ -148,7 +149,7 @@ int CvUnitMovement::MovementCost(const CvUnit* pUnit, const CvPlot* pFromPlot, c
 	{
 		return GC.getMOVE_DENOMINATOR();
 	}
-	else if(IsSlowedByZOC(pUnit, pFromPlot, pToPlot))
+	else if(!pUnit->IsIgnoreZOC() && IsSlowedByZOC_NoCostsCheck(pUnit, pFromPlot, pToPlot))
 	{
 		if (iMovesRemaining > 0)
 			return iMovesRemaining;
@@ -190,7 +191,7 @@ int CvUnitMovement::MovementCostNoZOC(const CvUnit* pUnit, const CvPlot* pFromPl
 //	---------------------------------------------------------------------------
 bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
 {
-	if(!pToPlot->isRevealed(pUnit->getTeam()) && pUnit->isHuman())
+	if(pUnit->isHuman() && !pToPlot->isRevealed(pUnit->getTeam()))
 	{
 		return true;
 	}
@@ -290,6 +291,14 @@ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot,
 		return false;
 	}
 
+	return IsSlowedByZOC_NoCostsCheck(pUnit, pFromPlot, pToPlot);
+}
+
+//	--------------------------------------------------------------------------------
+/// Zone of control test only.  The caller must already have established that the unit does not ignore ZOC and
+/// that the move does not just cost one move point (that is what IsSlowedByZOC() checks before calling this).
+bool CvUnitMovement::IsSlowedByZOC_NoCostsCheck(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
+{
 	// Zone of Control
 	if(GC.getZONE_OF_CONTROL_ENABLED() > 0)
 	{
