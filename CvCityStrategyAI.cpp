@@ -1484,6 +1484,11 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry()
 /// Called every turn to see what CityStrategies this City should using (or not)
 void CvCityStrategyAI::DoTurn()
 {
+	// Barbarians have no capital, diplomacy AI, etc., and many of the
+	// IsTestCityStrategy_* helpers assume a normal civ.
+	if (GET_PLAYER(m_pCity->getOwner()).isBarbarian())
+		return;
+		
 	CRASH_CRUMB("CityStrategyAI::DoTurn", (int)m_pCity->getOwner(), m_pCity->GetID());
 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCityStrategyAI::DoTurn, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), m_pCity->GetPlayer()->getCivilizationShortDescription(), m_pCity->getName().c_str()) );
 
