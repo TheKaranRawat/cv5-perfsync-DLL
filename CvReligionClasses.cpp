@@ -5423,15 +5423,25 @@ CvPlot* CvReligionAI::ChooseMissionaryTargetPlot(UnitHandle pUnit, int* piTurns)
 #pragma warning ( pop )
 
 	// Find adjacent plot with no units (that aren't our own)
+	// Hoist invariants and skip A* on plots the unit can never reach (other landmass / water) when it is bound to its area
+	const int iCityX = pCity->getX();
+	const int iCityY = pCity->getY();
+	const PlayerTypes eMyPlayer = m_pPlayer->GetID();
+	const bool bAreaBound = pUnit->IsAreaBoundLandUnit();
+	const int iUnitArea = pUnit->getArea();
 	CvPlot* pLoopPlot;
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		pLoopPlot = plotDirection(pCity->getX(), pCity->getY(), ((DirectionTypes)iI));
+		pLoopPlot = plotDirection(iCityX, iCityY, ((DirectionTypes)iI));
 
 		if(pLoopPlot != NULL)
 		{
+			if(bAreaBound && (pLoopPlot->isWater() || pLoopPlot->getArea() != iUnitArea))
+			{
+				continue;
+			}
 			CvUnit* pFirstUnit = pLoopPlot->getUnitByIndex(0);
-			if(pFirstUnit && pFirstUnit->getOwner() != m_pPlayer->GetID())
+			if(pFirstUnit && pFirstUnit->getOwner() != eMyPlayer)
 			{
 				continue;
 			}
@@ -5732,15 +5742,25 @@ CvPlot* CvReligionAI::ChooseProphetTargetPlot(UnitHandle pUnit, int* piTurns)
 #pragma warning ( pop )
 
 	// Find adjacent plot with no units (that aren't our own)
+	// Hoist invariants and skip A* on plots the unit can never reach (other landmass / water) when it is bound to its area
+	const int iCityX = pCity->getX();
+	const int iCityY = pCity->getY();
+	const PlayerTypes eMyPlayer = m_pPlayer->GetID();
+	const bool bAreaBound = pUnit->IsAreaBoundLandUnit();
+	const int iUnitArea = pUnit->getArea();
 	CvPlot* pLoopPlot;
 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		pLoopPlot = plotDirection(pCity->getX(), pCity->getY(), ((DirectionTypes)iI));
+		pLoopPlot = plotDirection(iCityX, iCityY, ((DirectionTypes)iI));
 
 		if(pLoopPlot != NULL)
 		{
+			if(bAreaBound && (pLoopPlot->isWater() || pLoopPlot->getArea() != iUnitArea))
+			{
+				continue;
+			}
 			CvUnit* pFirstUnit = pLoopPlot->getUnitByIndex(0);
-			if(pFirstUnit && pFirstUnit->getOwner() != m_pPlayer->GetID())
+			if(pFirstUnit && pFirstUnit->getOwner() != eMyPlayer)
 			{
 				continue;
 			}

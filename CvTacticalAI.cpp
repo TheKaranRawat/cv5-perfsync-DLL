@@ -1308,122 +1308,149 @@ void CvTacticalAI::EstablishBarbarianPriorities()
 /// Make lists of everything we might want to target with the tactical AI this turn
 void CvTacticalAI::FindTacticalTargets()
 {
-	int iI;
-	CvPlot* pLoopPlot;
 	CvTacticalTarget newTarget;
-	bool bValidPlot;
-	bool bEnemyDominatedPlot;
-	CvPlayerTrade* pPlayerTrade = m_pPlayer->GetTrade();
+	CvGame& kGame = GC.getGame();
+	CvMap& kMap = GC.getMap();
+	const int iNumPlots = kMap.numPlots();
+	const int iGridW = kMap.getGridWidth();
+	const PlayerTypes eMyID = m_pPlayer->GetID();
+	const TeamTypes eMyTeam = m_pPlayer->getTeam();
+	const CvTeam& kMyTeam = GET_TEAM(eMyTeam);
+	const bool bIsBarb = m_pPlayer->isBarbarian();
+	const bool bIsMinor = m_pPlayer->isMinorCiv();
+	const ImprovementTypes eBarbCampImp = (ImprovementTypes)GC.getBARBARIAN_CAMP_IMPROVEMENT();
+	CvTacticalAnalysisMap* pTAMap = kGame.GetTacticalAnalysisMap();
 
 	// Clear out target list since we rebuild it each turn
 	m_AllTargets.clear();
 
-	bool bBarbsAllowedYet = GC.getGame().getGameTurn() >= GC.getGame().GetBarbarianReleaseTurn();
+	const bool bBarbsAllowedYet = kGame.getGameTurn() >= kGame.GetBarbarianReleaseTurn();
 
-	// Look at every tile on map
-	for(iI = 0; iI < GC.getMap().numPlots(); iI++)
+	// Wave 11: single-pass O(Routes * Len) bitmap replacing O(Plots * Routes * Len) ContainsEnemyTradeUnit/Plot scans
+	std::vector<unsigned char> vEnemyTradeFlags;
 	{
-		pLoopPlot = GC.getMap().plotByIndexUnchecked(iI);
-		bValidPlot = false;
-
-		if(pLoopPlot->isVisible(m_pPlayer->getTeam()))
+		CvGameTrade* pGameTrade = kGame.GetGameTrade();
+		if(pGameTrade != NULL)
 		{
-			// Make sure I am not a barbarian who can not move into owned territory this early in the game
-			if(!m_pPlayer->isBarbarian() || bBarbsAllowedYet)
+			const uint uiNumConns = (uint)pGameTrade->m_aTradeConnections.size();
+			for(uint uiC = 0; uiC < uiNumConns; ++uiC)
 			{
-				bValidPlot = true;
-			}
-			else
-			{
-				if(!pLoopPlot->isOwned())
+				if(pGameTrade->IsTradeRouteIndexEmpty(uiC))
+					continue;
+				const TradeConnection& kConn = pGameTrade->m_aTradeConnections[uiC];
+				const TeamTypes eOtherTeam = GET_PLAYER(kConn.m_eOriginOwner).getTeam();
+				if(eOtherTeam == eMyTeam || !kMyTeam.isAtWar(eOtherTeam))
+					continue;
+				if(vEnemyTradeFlags.empty())
+					vEnemyTradeFlags.assign(iNumPlots, 0);
+				const uint uiPlotCount = (uint)kConn.m_aPlotList.size();
+				if(kConn.m_iTradeUnitLocationIndex >= 0 && (uint)kConn.m_iTradeUnitLocationIndex < uiPlotCount)
 				{
-					bValidPlot = true;
+					const TradeConnectionPlot& kUnitPlot = kConn.m_aPlotList[kConn.m_iTradeUnitLocationIndex];
+					const int idx = kUnitPlot.m_iX + kUnitPlot.m_iY * iGridW;
+					if(idx >= 0 && idx < iNumPlots)
+						vEnemyTradeFlags[idx] |= 0x1;
 				}
-			}
-			if(bValidPlot)
-			{
-				if(PlotAlreadyTargeted(pLoopPlot) != -1)
+				for(uint uiP = 0; uiP < uiPlotCount; ++uiP)
 				{
-					bValidPlot = false;
+					const int idx = kConn.m_aPlotList[uiP].m_iX + kConn.m_aPlotList[uiP].m_iY * iGridW;
+					if(idx >= 0 && idx < iNumPlots)
+						vEnemyTradeFlags[idx] |= 0x2;
 				}
 			}
 		}
+	}
+	const unsigned char* pEnemyTradeFlags = vEnemyTradeFlags.empty() ? NULL : &vEnemyTradeFlags[0];
 
-		if(bValidPlot)
+	// Look at every tile on map (each unique plot visited once; m_AllTargets was just cleared so PlotAlreadyTargeted is always -1)
+	for(int iI = 0; iI < iNumPlots; iI++)
+	{
+		if(iI + 4 < iNumPlots)
 		{
-			newTarget.Clear();
-			newTarget.SetTargetX(pLoopPlot->getX());
-			newTarget.SetTargetY(pLoopPlot->getY());
-			newTarget.SetDominanceZone(GC.getGame().GetTacticalAnalysisMap()->GetCell(iI)->GetDominanceZone());
+			__builtin_prefetch(kMap.plotByIndexUnchecked(iI + 4), 0, 1);
+		}
+		CvPlot* pLoopPlot = kMap.plotByIndexUnchecked(iI);
+		if(!pLoopPlot->isVisible(eMyTeam))
+		{
+			continue;
+		}
+		if(bIsBarb && !bBarbsAllowedYet && pLoopPlot->isOwned())
+		{
+			continue;
+		}
 
-			bEnemyDominatedPlot = GC.getGame().GetTacticalAnalysisMap()->IsInEnemyDominatedZone(pLoopPlot);
+		newTarget.Clear();
+		newTarget.SetTargetX(pLoopPlot->getX());
+		newTarget.SetTargetY(pLoopPlot->getY());
+		newTarget.SetDominanceZone(pTAMap->GetCell(iI)->GetDominanceZone());
 
-			// Have a ...
-			// ... friendly city?
-			CvCity* pCity = pLoopPlot->getPlotCity();
-			if(pCity != NULL)
+		// Have a ...
+		// ... friendly city?
+		CvCity* pCity = pLoopPlot->getPlotCity();
+		if(pCity != NULL)
+		{
+			if(eMyID == pCity->getOwner())
 			{
-				if(m_pPlayer->GetID() == pCity->getOwner())
-				{
-					newTarget.SetTargetType(AI_TACTICAL_TARGET_CITY_TO_DEFEND);
-					newTarget.SetAuxData((void*)pCity);
-					newTarget.SetAuxIntData(pCity->getThreatValue());
-					m_AllTargets.push_back(newTarget);
-				}
-
-				// ... enemy city
-				else if(atWar(m_pPlayer->getTeam(), pCity->getTeam()))
-				{
-					newTarget.SetTargetType(AI_TACTICAL_TARGET_CITY);
-					newTarget.SetTargetPlayer(pCity->getOwner());
-					newTarget.SetAuxData((void*)pCity);
-					m_AllTargets.push_back(newTarget);
-				}
+				newTarget.SetTargetType(AI_TACTICAL_TARGET_CITY_TO_DEFEND);
+				newTarget.SetAuxData((void*)pCity);
+				newTarget.SetAuxIntData(pCity->getThreatValue());
+				m_AllTargets.push_back(newTarget);
+			}
+			// ... enemy city
+			else if(kMyTeam.isAtWar(pCity->getTeam()))
+			{
+				newTarget.SetTargetType(AI_TACTICAL_TARGET_CITY);
+				newTarget.SetTargetPlayer(pCity->getOwner());
+				newTarget.SetAuxData((void*)pCity);
+				m_AllTargets.push_back(newTarget);
+			}
+		}
+		else
+		{
+			const bool bHasUnits = (pLoopPlot->headUnitNode() != NULL);
+			CvUnit* pUnit = bHasUnits ? pLoopPlot->getVisibleEnemyDefender(eMyID) : NULL;
+			if(pUnit != NULL)
+			{
+				newTarget.SetTargetType(AI_TACTICAL_TARGET_LOW_PRIORITY_UNIT);
+				newTarget.SetTargetPlayer(pUnit->getOwner());
+				newTarget.SetAuxData((void*)pUnit);
+				newTarget.SetAuxIntData(pUnit->getDamage());
+				m_AllTargets.push_back(newTarget);
 			}
 			else
 			{
-				// ... enemy unit?
-				CvUnit* pUnit = pLoopPlot->getVisibleEnemyDefender(m_pPlayer->GetID());
-				if(pUnit != NULL)
-				{
-					newTarget.SetTargetType(AI_TACTICAL_TARGET_LOW_PRIORITY_UNIT);
-					newTarget.SetTargetPlayer(pUnit->getOwner());
-					newTarget.SetAuxData((void*)pUnit);
-					newTarget.SetAuxIntData(pUnit->getDamage());
-					m_AllTargets.push_back(newTarget);
-				}
+				const ImprovementTypes ePlotImp = pLoopPlot->getImprovementType();
+				const PlayerTypes ePlotOwner = pLoopPlot->getOwner();
+				const bool bAtWarWithPlot = (ePlotOwner != NO_PLAYER && kMyTeam.isAtWar(pLoopPlot->getTeam()));
 
 				// ... undefended camp?
-				else if(pLoopPlot->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
+				if(ePlotImp == eBarbCampImp)
 				{
 					newTarget.SetTargetType(AI_TACTICAL_TARGET_BARBARIAN_CAMP);
 					newTarget.SetTargetPlayer(BARBARIAN_PLAYER);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
 				// ... goody hut?
-				else if(!m_pPlayer->isMinorCiv() && pLoopPlot->isGoody())
+				else if(!bIsMinor && pLoopPlot->isGoody())
 				{
 					newTarget.SetTargetType(AI_TACTICAL_TARGET_ANCIENT_RUINS);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
 				// Or citadels!
-				else if(atWar(m_pPlayer->getTeam(), pLoopPlot->getTeam()) &&
-					pLoopPlot->getImprovementType() != NO_IMPROVEMENT &&
-					GC.getImprovementInfo(pLoopPlot->getImprovementType())->GetNearbyEnemyDamage() > 0)
+				else if(bAtWarWithPlot &&
+					ePlotImp != NO_IMPROVEMENT &&
+					GC.getImprovementInfo(ePlotImp)->GetNearbyEnemyDamage() > 0)
 				{
 					newTarget.SetTargetType(AI_TACTICAL_TARGET_CITADEL);
-					newTarget.SetTargetPlayer(pLoopPlot->getOwner());
+					newTarget.SetTargetPlayer(ePlotOwner);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
 				// ... enemy improvement?
-				else if(atWar(m_pPlayer->getTeam(), pLoopPlot->getTeam()) &&
-				        pLoopPlot->getImprovementType() != NO_IMPROVEMENT &&
+				else if(bAtWarWithPlot &&
+				        ePlotImp != NO_IMPROVEMENT &&
 				        !pLoopPlot->IsImprovementPillaged())
 				{
 					ResourceUsageTypes eRUT = (ResourceUsageTypes)-1;
@@ -1432,19 +1459,16 @@ void CvTacticalAI::FindTacticalTargets()
 					{
 						eRUT = GC.getResourceInfo(eResource)->getResourceUsage();
 					}
-
-					// On land, civs prioritize improvements built on resources
-					if (eRUT == RESOURCEUSAGE_STRATEGIC || eRUT == RESOURCEUSAGE_LUXURY || pLoopPlot->isWater() || m_pPlayer->isBarbarian())
+					if (eRUT == RESOURCEUSAGE_STRATEGIC || eRUT == RESOURCEUSAGE_LUXURY || pLoopPlot->isWater() || bIsBarb)
 					{
-						// Barbarians can't target naval improvements
-						if(m_pPlayer->isBarbarian() && pLoopPlot->isWater())
+						if(bIsBarb && pLoopPlot->isWater())
 						{
 							continue;
 						}
 						else
 						{
 							newTarget.SetTargetType(AI_TACTICAL_TARGET_IMPROVEMENT_RESOURCE);
-							newTarget.SetTargetPlayer(pLoopPlot->getOwner());
+							newTarget.SetTargetPlayer(ePlotOwner);
 							newTarget.SetAuxData((void*)pLoopPlot);
 							m_AllTargets.push_back(newTarget);
 						}
@@ -1452,27 +1476,25 @@ void CvTacticalAI::FindTacticalTargets()
 					else
 					{
 						newTarget.SetTargetType(AI_TACTICAL_TARGET_IMPROVEMENT);
-						newTarget.SetTargetPlayer(pLoopPlot->getOwner());
+						newTarget.SetTargetPlayer(ePlotOwner);
 						newTarget.SetAuxData((void*)pLoopPlot);
 						m_AllTargets.push_back(newTarget);
 					}
 				}
-
 				// ... enemy trade route?
-				else if(atWar(m_pPlayer->getTeam(), pLoopPlot->getTeam()) &&
-				        pLoopPlot->getRouteType() != NO_ROUTE && !pLoopPlot->IsRoutePillaged() && pLoopPlot->IsTradeRoute()/* && !bEnemyDominatedPlot*/)
+				else if(bAtWarWithPlot &&
+				        pLoopPlot->getRouteType() != NO_ROUTE && !pLoopPlot->IsRoutePillaged() && pLoopPlot->IsTradeRoute())
 				{
 					newTarget.SetTargetType(AI_TACTICAL_TARGET_IMPROVEMENT);
-					newTarget.SetTargetPlayer(pLoopPlot->getOwner());
+					newTarget.SetTargetPlayer(ePlotOwner);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
 				// ... enemy civilian (or embarked) unit?
-				else if(pLoopPlot->isVisibleOtherUnit(m_pPlayer->GetID()))
+				else if(bHasUnits && pLoopPlot->isVisibleOtherUnit(eMyID))
 				{
 					CvUnit* pTargetUnit = pLoopPlot->getUnitByIndex(0);
-					if(!pTargetUnit->isDelayedDeath() && atWar(m_pPlayer->getTeam(), pTargetUnit->getTeam()) && !pTargetUnit->IsCanDefend())
+					if(!pTargetUnit->isDelayedDeath() && kMyTeam.isAtWar(pTargetUnit->getTeam()) && !pTargetUnit->IsCanDefend())
 					{
 						newTarget.SetTargetType(AI_TACTICAL_TARGET_LOW_PRIORITY_CIVILIAN);
 						newTarget.SetTargetPlayer(pTargetUnit->getOwner());
@@ -1507,29 +1529,19 @@ void CvTacticalAI::FindTacticalTargets()
 						m_AllTargets.push_back(newTarget);
 					}
 				}
-
-				// ... trade unit
-				else if (pPlayerTrade->ContainsEnemyTradeUnit(pLoopPlot))
+				// ... trade unit (O(1) bitmap lookup)
+				else if (pEnemyTradeFlags != NULL && (pEnemyTradeFlags[iI] & 0x1))
 				{
-					if (pLoopPlot->isWater())
-					{
-						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_SEA);
-					}
-					else
-					{
-						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_LAND);
-					}
-
+					newTarget.SetTargetType(pLoopPlot->isWater() ? AI_TACTICAL_TARGET_TRADE_UNIT_SEA : AI_TACTICAL_TARGET_TRADE_UNIT_LAND);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
 				// ... defensive bastion?
-				else if(m_pPlayer->GetID() == pLoopPlot->getOwner() &&
-				        pLoopPlot->defenseModifier(m_pPlayer->getTeam(), true) > 0 &&
-				        m_pPlayer->GetPlotDanger(*pLoopPlot) > 0)
+				else if(eMyID == ePlotOwner &&
+				        m_pPlayer->GetPlotDanger(*pLoopPlot) > 0 &&
+				        pLoopPlot->defenseModifier(eMyTeam, true) > 0)
 				{
-					CvCity* pDefenseCity = pLoopPlot->GetAdjacentFriendlyCity(m_pPlayer->getTeam(), true/*bLandOnly*/);
+					CvCity* pDefenseCity = pLoopPlot->GetAdjacentFriendlyCity(eMyTeam, true/*bLandOnly*/);
 					if(pDefenseCity)
 					{
 						newTarget.SetTargetType(AI_TACTICAL_TARGET_DEFENSIVE_BASTION);
@@ -1538,30 +1550,19 @@ void CvTacticalAI::FindTacticalTargets()
 						m_AllTargets.push_back(newTarget);
 					}
 				}
-
 				// ... friendly improvement?
-				else if(m_pPlayer->GetID() == pLoopPlot->getOwner() &&
-				        pLoopPlot->getImprovementType() != NO_IMPROVEMENT &&
+				else if(eMyID == ePlotOwner &&
+				        ePlotImp != NO_IMPROVEMENT &&
 				        !pLoopPlot->IsImprovementPillaged() && !pLoopPlot->isGoody())
 				{
 					newTarget.SetTargetType(AI_TACTICAL_TARGET_IMPROVEMENT_TO_DEFEND);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
-
-				// ... trade plot (for getting units to park on trade routes to try to get them to plunder enemy trade routes)
-				else if (pLoopPlot->isVisible(m_pPlayer->getTeam()) && 
-						 pPlayerTrade->ContainsEnemyTradePlot(pLoopPlot))
+				// ... trade plot (O(1) bitmap lookup)
+				else if (pEnemyTradeFlags != NULL && (pEnemyTradeFlags[iI] & 0x2))
 				{
-					if (pLoopPlot->isWater())
-					{
-						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_SEA_PLOT);
-					}
-					else
-					{
-						newTarget.SetTargetType(AI_TACTICAL_TARGET_TRADE_UNIT_LAND_PLOT);
-					}
-
+					newTarget.SetTargetType(pLoopPlot->isWater() ? AI_TACTICAL_TARGET_TRADE_UNIT_SEA_PLOT : AI_TACTICAL_TARGET_TRADE_UNIT_LAND_PLOT);
 					newTarget.SetAuxData((void*)pLoopPlot);
 					m_AllTargets.push_back(newTarget);
 				}
@@ -1572,7 +1573,7 @@ void CvTacticalAI::FindTacticalTargets()
 	// POST-PROCESSING ON TARGETS
 
 	// Mark enemy units threatening our cities (or camps) as priority targets
-	if(m_pPlayer->isBarbarian())
+	if(bIsBarb)
 	{
 		IdentifyPriorityBarbarianTargets();
 	}
@@ -9451,6 +9452,11 @@ bool CvTacticalAI::FindClosestOperationUnit(CvPlot* pTarget, bool bSafeForRanged
 				bValidUnit = false;
 			}
 
+			// Pre-reject: a land unit that can never leave its landmass cannot reach a target on another one
+			if(bValidUnit && !pTarget->isWater() && pLoopUnit->getArea() != pTarget->getArea() && pLoopUnit->IsAreaBoundLandUnit())
+			{
+				bValidUnit = false;
+			}
 			if(bValidUnit)
 			{
 				int iTurns = TurnsToReachTarget(pLoopUnit, pTarget, false /*bReusePaths*/, false /*bIgnoreUnits*/);

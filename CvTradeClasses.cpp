@@ -495,10 +495,21 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
 	int iDestX = pDestCity->getX();
 	int iDestY = pDestCity->getY();
 
+	// Exact lower-bound pre-reject before running trade A*:
+	// every step costs at least 100 on water (TradeRouteWaterPathCost) and at least 50 on land (TradeRouteLandPathCost),
+	// so a route whose straight-line distance already exceeds the range can never pass the range test below.
+	const int iRange = GET_PLAYER(eOriginPlayer).GetTrade()->GetTradeRouteRange(eDomain, pOriginCity) * 100 + 99; // adding 99 so that any movement penalties are ignored
+	const int iDirectDist = plotDistance(iOriginX, iOriginY, iDestX, iDestY);
+
 	bool bSuccess = false;
 	CvAStarNode* pPathfinderNode = NULL;
 	if (eDomain == DOMAIN_SEA)
 	{
+		if (iDirectDist * 100 > iRange)
+		{
+			return false;
+		}
+
 		if (pOriginCity->isCoastal(0) && pDestCity->isCoastal(0))	// Both must be on the coast (a lake is ok)  A better check would be to see if they are adjacent to the same water body.
 		{
 			bSuccess = GC.GetInternationalTradeRouteWaterFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false);
@@ -507,6 +518,11 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
 	}
 	else if (eDomain == DOMAIN_LAND)
 	{
+		if (iDirectDist * 50 > iRange)
+		{
+			return false;
+		}
+
 		bSuccess = GC.GetInternationalTradeRouteLandFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false);
 		pPathfinderNode = GC.GetInternationalTradeRouteLandFinder().GetLastNode();
 	}
@@ -524,7 +540,6 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
 
 	// beyond the origin player's trade range
 	int iPathDistance = pPathfinderNode->m_iTotalCost;
-	int iRange = GET_PLAYER(eOriginPlayer).GetTrade()->GetTradeRouteRange(eDomain, pOriginCity) * 100 + 99; // adding 99 so that any movement penalties are ignored
 	if (iPathDistance > iRange)
 	{
 		return false;
@@ -4435,6 +4450,11 @@ void CvTradeAI::GetAvailableTR(TradeConnectionList& aTradeConnectionList)
 	CvCity* pOriginCity = NULL;
 	for (pOriginCity = m_pPlayer->firstCity(&iOriginCityLoop); pOriginCity != NULL; pOriginCity = m_pPlayer->nextCity(&iOriginCityLoop))
 	{
+		// Hoisted once per origin city: exact trade route range costs (same formula as CvGameTrade::IsValidTradeRoutePath)
+		const bool bOriginCoastal = pOriginCity->isCoastal(0);
+		const int iLandRangeCost = pPlayerTrade->GetTradeRouteRange(DOMAIN_LAND, pOriginCity) * 100 + 99;
+		const int iSeaRangeCost = bOriginCoastal ? (pPlayerTrade->GetTradeRouteRange(DOMAIN_SEA, pOriginCity) * 100 + 99) : -1;
+
 		PlayerTypes eOtherPlayer = NO_PLAYER;
 		for (uint ui = 0; ui < MAX_CIV_PLAYERS; ui++)
 		{
@@ -4460,11 +4480,28 @@ void CvTradeAI::GetAvailableTR(TradeConnectionList& aTradeConnectionList)
 					continue;
 				}
 
+				const int iDirectDist = plotDistance(pOriginCity->getX(), pOriginCity->getY(), pDestCity->getX(), pDestCity->getY());
+
 				DomainTypes eDomain = NO_DOMAIN;
 				for (eDomain = (DomainTypes)0; eDomain < NUM_DOMAIN_TYPES; eDomain = (DomainTypes)(eDomain + 1))
 				{
 					// if this isn't a valid trade domain, ignore
 					if (eDomain != DOMAIN_LAND && eDomain != DOMAIN_SEA)
+					{
+						continue;
+					}
+
+					// Skip domains where IsValidTradeRoutePath() is guaranteed to fail (no A* needed):
+					// sea needs two coastal cities and a straight-line distance within range (>= 100 per step),
+					// land needs a straight-line distance within range (>= 50 per step)
+					if (eDomain == DOMAIN_SEA)
+					{
+						if (!bOriginCoastal || !pDestCity->isCoastal(0) || iDirectDist * 100 > iSeaRangeCost)
+						{
+							continue;
+						}
+					}
+					else if (iDirectDist * 50 > iLandRangeCost)
 					{
 						continue;
 					}

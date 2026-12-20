@@ -24,6 +24,64 @@
 // must be included after all other headers
 #include "LintFree.h"
 
+namespace
+{
+	// Cache of the flavor indices the Homeland AI looks up by name every turn.
+	// It is rebuilt whenever the flavor table changes (different count, storage or database object).
+	struct HomelandFlavorCache
+	{
+		const void* pDBKey;
+		const void* pFirstFlavor;
+		int iNumFlavors;
+		FlavorTypes eDefense;
+		FlavorTypes eOffense;
+		FlavorTypes eExpansion;
+		FlavorTypes eRecon;
+		FlavorTypes eGold;
+		FlavorTypes eScience;
+		FlavorTypes eWonder;
+		FlavorTypes eMilitaryTraining;
+		FlavorTypes eCulture;
+	};
+
+	static inline const HomelandFlavorCache& GetHomelandFlavorCache()
+	{
+		static HomelandFlavorCache s_cache = { NULL, NULL, -1 };
+		const void* pKey = GC.GetGameBuildings();
+		const int iNumFlavors = GC.getNumFlavorTypes();
+		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
+		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+		{
+			s_cache.eDefense          = NO_FLAVOR;
+			s_cache.eOffense          = NO_FLAVOR;
+			s_cache.eExpansion        = NO_FLAVOR;
+			s_cache.eRecon            = NO_FLAVOR;
+			s_cache.eGold             = NO_FLAVOR;
+			s_cache.eScience          = NO_FLAVOR;
+			s_cache.eWonder           = NO_FLAVOR;
+			s_cache.eMilitaryTraining = NO_FLAVOR;
+			s_cache.eCulture          = NO_FLAVOR;
+			for (int iF = 0; iF < iNumFlavors; ++iF)
+			{
+				const CvString& kName = GC.getFlavorTypes((FlavorTypes)iF);
+				if (kName == "FLAVOR_DEFENSE")                 s_cache.eDefense          = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_OFFENSE")            s_cache.eOffense          = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_EXPANSION")          s_cache.eExpansion        = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_RECON")              s_cache.eRecon            = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_GOLD")               s_cache.eGold             = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_SCIENCE")            s_cache.eScience          = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_WONDER")             s_cache.eWonder           = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_MILITARY_TRAINING")  s_cache.eMilitaryTraining = (FlavorTypes)iF;
+				else if (kName == "FLAVOR_CULTURE")            s_cache.eCulture          = (FlavorTypes)iF;
+			}
+			s_cache.pDBKey = pKey;
+			s_cache.pFirstFlavor = pFirstFlavor;
+			s_cache.iNumFlavors = iNumFlavors;
+		}
+		return s_cache;
+	}
+}
+
 CvHomelandUnit::CvHomelandUnit() :
 	m_iID(0)
 	, m_iAuxData(0)
@@ -268,48 +326,19 @@ void CvHomelandAI::EstablishHomelandPriorities()
 	int iTurnUpgradePriority = MOD_AI_SMART_V3 ? (m_MovePriorityTurn % 2) * 50 : 0;
 #endif
 
-	// Find required flavor values
-	for(int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes(); iFlavorLoop++)
+	// Find required flavor values (flavor indices are cached, see GetHomelandFlavorCache)
 	{
-		if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_DEFENSE")
-		{
-			iFlavorDefense = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-			iFlavorDefense = (int)((double)iFlavorDefense * m_fFlavorDampening);
-		}
-		if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_OFFENSE")
-		{
-			iFlavorOffense = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-			iFlavorOffense = (int)((double)iFlavorOffense * m_fFlavorDampening);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_EXPANSION")
-		{
-			iFlavorExpand = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_RECON")
-		{
-			iFlavorExplore = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-			iFlavorExplore = (int)((double)iFlavorExplore * m_fFlavorDampening);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_GOLD")
-		{
-			iFlavorGold = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_SCIENCE")
-		{
-			iFlavorScience = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_WONDER")
-		{
-			iFlavorWonder = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_MILITARY_TRAINING")
-		{
-			iFlavorMilitaryTraining = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
-		else if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_CULTURE")
-		{
-			iFlavorCulture = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-		}
+		const HomelandFlavorCache& kFC = GetHomelandFlavorCache();
+		CvFlavorManager* pFlavorMgr = m_pPlayer->GetFlavorManager();
+		if (kFC.eDefense != NO_FLAVOR)          iFlavorDefense          = (int)((double)pFlavorMgr->GetIndividualFlavor(kFC.eDefense) * m_fFlavorDampening);
+		if (kFC.eOffense != NO_FLAVOR)          iFlavorOffense          = (int)((double)pFlavorMgr->GetIndividualFlavor(kFC.eOffense) * m_fFlavorDampening);
+		if (kFC.eExpansion != NO_FLAVOR)        iFlavorExpand           = pFlavorMgr->GetIndividualFlavor(kFC.eExpansion);
+		if (kFC.eRecon != NO_FLAVOR)            iFlavorExplore          = (int)((double)pFlavorMgr->GetIndividualFlavor(kFC.eRecon) * m_fFlavorDampening);
+		if (kFC.eGold != NO_FLAVOR)             iFlavorGold             = pFlavorMgr->GetIndividualFlavor(kFC.eGold);
+		if (kFC.eScience != NO_FLAVOR)          iFlavorScience          = pFlavorMgr->GetIndividualFlavor(kFC.eScience);
+		if (kFC.eWonder != NO_FLAVOR)           iFlavorWonder           = pFlavorMgr->GetIndividualFlavor(kFC.eWonder);
+		if (kFC.eMilitaryTraining != NO_FLAVOR) iFlavorMilitaryTraining = pFlavorMgr->GetIndividualFlavor(kFC.eMilitaryTraining);
+		if (kFC.eCulture != NO_FLAVOR)          iFlavorCulture          = pFlavorMgr->GetIndividualFlavor(kFC.eCulture);
 	}
 
 	// Loop through each possible homeland move (other than "none" or "unassigned")
@@ -548,26 +577,33 @@ void CvHomelandAI::FindHomelandTargets()
 	m_TargetedAncientRuins.clear();
 	m_TargetedAntiquitySites.clear();
 
-	TeamTypes eTeam = m_pPlayer->getTeam();
+	// Hoist invariants, guard empty plots, read the plot resource once,
+	// and check the plot owner BEFORE the expensive 6-neighbor isAdjacentTeam() on every visible land tile.
+	const TeamTypes eTeam = m_pPlayer->getTeam();
+	const PlayerTypes ePlayerID = m_pPlayer->GetID();
+	const bool bIsMinor = m_pPlayer->isMinorCiv();
+	const ResourceTypes eArtifactRes = (ResourceTypes)GC.getARTIFACT_RESOURCE();
+	const ResourceTypes eHiddenArtifactRes = (ResourceTypes)GC.getHIDDEN_ARTIFACT_RESOURCE();
+	const int iNumBuildInfos = GC.getNumBuildInfos();
 
 	// Look at every tile on map
 	CvMap& theMap = GC.getMap();
-	int iNumPlots = theMap.numPlots();
+	const int iNumPlots = theMap.numPlots();
 	for(iI = 0; iI < iNumPlots; iI++)
 	{
 		pLoopPlot = theMap.plotByIndexUnchecked(iI);
 
-		if(pLoopPlot->isVisible(m_pPlayer->getTeam()))
+		if(pLoopPlot->isVisible(eTeam))
 		{
 			// Have a ...
 			// ... friendly city?
-			CvCity* pCity = pLoopPlot->getPlotCity();
+			CvCity* pCity = pLoopPlot->isCity() ? pLoopPlot->getPlotCity() : NULL;
 			if(pCity != NULL)
 			{
-				if(m_pPlayer->GetID() == pCity->getOwner())
+				if(ePlayerID == pCity->getOwner())
 				{
 					// Don't send another unit if the tactical AI already sent a garrison here
-					UnitHandle pUnit = pLoopPlot->getBestDefender(m_pPlayer->GetID());
+					UnitHandle pUnit = pLoopPlot->getBestDefender(ePlayerID);
 					if(!pUnit || !pUnit->isUnderTacticalControl())
 					{
 						newTarget.SetTargetType(AI_HOMELAND_TARGET_CITY);
@@ -578,27 +614,27 @@ void CvHomelandAI::FindHomelandTargets()
 						m_TargetedCities.push_back(newTarget);
 					}
 				}
+				continue;
 			}
 
+			const bool bIsWater = pLoopPlot->isWater();
 			// ... naval resource?
-			else if(pLoopPlot->isWater() &&
-			        pLoopPlot->getImprovementType() == NO_IMPROVEMENT)
+			if(bIsWater && pLoopPlot->getImprovementType() == NO_IMPROVEMENT)
 			{
 				ResourceTypes eNonObsoleteResource = pLoopPlot->getNonObsoleteResourceType(eTeam);
 				if(eNonObsoleteResource != NO_RESOURCE)
 				{
 					CvCity* pWorkingCity = pLoopPlot->getWorkingCity();
-					if(NULL != pWorkingCity && pWorkingCity->getOwner() == m_pPlayer->GetID())
+					if(NULL != pWorkingCity && pWorkingCity->getOwner() == ePlayerID)
 					{
 						// Find proper improvement
-						BuildTypes eBuild;
-						for(int iJ = 0; iJ < GC.getNumBuildInfos(); iJ++)
+						for(int iJ = 0; iJ < iNumBuildInfos; iJ++)
 						{
-							eBuild = ((BuildTypes)iJ);
+							BuildTypes eBuild = ((BuildTypes)iJ);
 							CvBuildInfo* pkBuildInfo = GC.getBuildInfo(eBuild);
 							if(pkBuildInfo && pkBuildInfo->getImprovement() != NO_IMPROVEMENT && pkBuildInfo->IsWater())
 							{
-								if(GC.getImprovementInfo((ImprovementTypes) GC.getBuildInfo(eBuild)->getImprovement())->IsImprovementResourceTrade(eNonObsoleteResource))
+								if(GC.getImprovementInfo((ImprovementTypes) pkBuildInfo->getImprovement())->IsImprovementResourceTrade(eNonObsoleteResource))
 								{
 									newTarget.SetTargetType(AI_HOMELAND_TARGET_NAVAL_RESOURCE);
 									newTarget.SetTargetX(pLoopPlot->getX());
@@ -612,31 +648,36 @@ void CvHomelandAI::FindHomelandTargets()
 						}
 					}
 				}
+				continue;
 			}
 
 			// ... unpopped goody hut?
-			else if(!m_pPlayer->isMinorCiv() && pLoopPlot->isGoody())
+			if(!bIsMinor && pLoopPlot->isGoody())
 			{
 				newTarget.SetTargetType(AI_HOMELAND_TARGET_ANCIENT_RUIN);
 				newTarget.SetTargetX(pLoopPlot->getX());
 				newTarget.SetTargetY(pLoopPlot->getY());
 				newTarget.SetAuxData(pLoopPlot);
 				m_TargetedAncientRuins.push_back(newTarget);
+				continue;
 			}
 
 			// ... antiquity site?
-			else if((pLoopPlot->getResourceType(eTeam) == GC.getARTIFACT_RESOURCE() || pLoopPlot->getResourceType(eTeam) == GC.getHIDDEN_ARTIFACT_RESOURCE()) && 
-				!(pLoopPlot->getOwner() != NO_PLAYER && m_pPlayer->GetDiplomacyAI()->IsPlayerMadeNoDiggingPromise(pLoopPlot->getOwner())))
+			const ResourceTypes ePlotRes = pLoopPlot->getResourceType(eTeam);
+			const PlayerTypes ePlotOwner = pLoopPlot->getOwner();
+			if((ePlotRes == eArtifactRes || ePlotRes == eHiddenArtifactRes) &&
+				!(ePlotOwner != NO_PLAYER && m_pPlayer->GetDiplomacyAI()->IsPlayerMadeNoDiggingPromise(ePlotOwner)))
 			{
 				newTarget.SetTargetType(AI_HOMELAND_TARGET_ANTIQUITY_SITE);
 				newTarget.SetTargetX(pLoopPlot->getX());
 				newTarget.SetTargetY(pLoopPlot->getY());
 				newTarget.SetAuxData(pLoopPlot);
 				m_TargetedAntiquitySites.push_back(newTarget);
+				continue;
 			}
 
 			// ... enemy civilian (or embarked) unit?
-			else if(pLoopPlot->isVisibleOtherUnit(m_pPlayer->GetID()))
+			if(pLoopPlot->headUnitNode() != NULL && pLoopPlot->isVisibleOtherUnit(ePlayerID))
 			{
 				CvUnit* pTargetUnit = pLoopPlot->getUnitByIndex(0);
 				if(!pTargetUnit->isDelayedDeath() && atWar(eTeam, pTargetUnit->getTeam()) && !pTargetUnit->IsCanDefend())
@@ -647,14 +688,15 @@ void CvHomelandAI::FindHomelandTargets()
 					newTarget.SetAuxData(pLoopPlot);
 					m_TargetedAncientRuins.push_back(newTarget);
 				}
+				continue;
 			}
 
 			// ... possible sentry point? (must be empty or only have friendly units)
-			else if(!pLoopPlot->isWater() && (!pLoopPlot->isUnit() || pLoopPlot->getNumDefenders(m_pPlayer->GetID()) > 0))
+			if(!bIsWater && (!pLoopPlot->isUnit() || pLoopPlot->getNumDefenders(ePlayerID) > 0))
 			{
-				// Must be at least adjacent to our land
-				if(pLoopPlot->getOwner() == m_pPlayer->GetID() ||
-				        (pLoopPlot->isAdjacentTeam(eTeam, true /*bLandOnly*/) && pLoopPlot->getOwner() == NO_PLAYER))
+				// Must be at least adjacent to our land (check owner == NO_PLAYER BEFORE 6-neighbor isAdjacentTeam)
+				if(ePlotOwner == ePlayerID ||
+				        (ePlotOwner == NO_PLAYER && pLoopPlot->isAdjacentTeam(eTeam, true /*bLandOnly*/)))
 				{
 					// See how many outside plots are nearby to monitor
 					int iOutsidePlots = pLoopPlot->GetNumAdjacentDifferentTeam(eTeam, true /*bIgnoreWater*/);
@@ -1621,12 +1663,10 @@ void CvHomelandAI::PlotUpgradeMoves()
 		std::stable_sort(m_CurrentMoveUnits.begin(), m_CurrentMoveUnits.end(), HomelandAIHelpers::CvHomelandUnitAuxIntReverseSort);
 
 		int iFlavorMilitaryTraining = 0;
-		for(int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes() && iFlavorMilitaryTraining == 0; iFlavorLoop++)
 		{
-			if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_MILITARY_TRAINING")
-			{
-				iFlavorMilitaryTraining = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)iFlavorLoop);
-			}
+			const FlavorTypes eMilTrain = GetHomelandFlavorCache().eMilitaryTraining;
+			if (eMilTrain != NO_FLAVOR)
+				iFlavorMilitaryTraining = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(eMilTrain);
 		}
 
 		iFlavorMilitaryTraining = max(1,iFlavorMilitaryTraining/3);
@@ -1681,12 +1721,10 @@ void CvHomelandAI::PlotUpgradeMoves()
 		{
 			// Find priority of this financial request
 			int iCurrentFlavorMilitaryTraining = 0;
-			for(int iFlavorLoop = 0; iFlavorLoop < GC.getNumFlavorTypes() && iCurrentFlavorMilitaryTraining == 0; iFlavorLoop++)
 			{
-				if(GC.getFlavorTypes((FlavorTypes)iFlavorLoop) == "FLAVOR_MILITARY_TRAINING")
-				{
-					iCurrentFlavorMilitaryTraining = m_pPlayer->GetFlavorManager()->GetIndividualFlavor((FlavorTypes)iFlavorLoop);
-				}
+				const FlavorTypes eMilTrain = GetHomelandFlavorCache().eMilitaryTraining;
+				if (eMilTrain != NO_FLAVOR)
+					iCurrentFlavorMilitaryTraining = m_pPlayer->GetFlavorManager()->GetIndividualFlavor(eMilTrain);
 			}
 			iGoldPriority = GC.getAI_GOLD_PRIORITY_UPGRADE_BASE();
 			iGoldPriority += GC.getAI_GOLD_PRIORITY_UPGRADE_PER_FLAVOR_POINT() * iCurrentFlavorMilitaryTraining;
@@ -2688,22 +2726,38 @@ void CvHomelandAI::ExecuteExplorerMoves()
 			if (aiExplorationPlots.size() > 0)
 			{
 				FFastVector<int>& aiExplorationPlotRatings = pEconomicAI->GetExplorationPlotRatings();
+				CvMap& kMap = GC.getMap();
+				const DomainTypes eUnitDomain = pUnit->getDomainType();
+				const int iUnitArea = pUnit->getArea();
+				const bool bCanEmbark = pUnit->CanEverEmbark();
+				const uint uiNumExplore = aiExplorationPlots.size();
 
 				aBestPlotList.clear();
-				aBestPlotList.reserve(aiExplorationPlots.size());
+				aBestPlotList.reserve(uiNumExplore);
 
 				iBestPlotScore = 0;
 
-				for(uint ui = 0; ui < aiExplorationPlots.size(); ui++)
+				for(uint ui = 0; ui < uiNumExplore; ui++)
 				{
-					int iPlot = aiExplorationPlots[ui];
+					const int iPlot = aiExplorationPlots[ui];
 					if(iPlot < 0)
 					{
 						continue;
 					}
 
-					CvPlot* pEvalPlot = GC.getMap().plotByIndex(iPlot);
+					CvPlot* pEvalPlot = kMap.plotByIndexUnchecked(iPlot);
 					if(!pEvalPlot)
+					{
+						continue;
+					}
+
+					// Pre-filter exactly as IsValidExplorerEndTurnPlot() would: wrong landmass for a unit that cannot embark
+					if(eUnitDomain == DOMAIN_SEA)
+					{
+						if(!pEvalPlot->isWater() && !pEvalPlot->isCity())
+							continue;
+					}
+					else if(!bCanEmbark && pEvalPlot->getArea() != iUnitArea)
 					{
 						continue;
 					}
@@ -4182,10 +4236,13 @@ void CvHomelandAI::ExecuteProphetMoves()
 					bool bSkipCity = false;
 
 					CvPlot* pTarget = pLoopCity->plot();
-					for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+					const IDInfo* pUnitNode = pTarget->headUnitNode();
+					while(pUnitNode != NULL)
 					{
+						CvUnit* pTargetUnit = ::getUnit(*pUnitNode);
+						pUnitNode = pTarget->nextUnitNode(pUnitNode);
 						// Don't go here if a civilian is already present
-						if(!pTarget->getUnitByIndex(iUnitLoop)->IsCombatUnit())
+						if(pTargetUnit && !pTargetUnit->IsCombatUnit())
 						{
 							bSkipCity = true;
 							break;
@@ -4437,18 +4494,19 @@ void CvHomelandAI::ExecuteGeneralMoves()
 				bool bSkipCity = false;
 
 				CvPlot* pTarget = pLoopCity->plot();
-				for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+				const IDInfo* pUnitNode = pTarget->headUnitNode();
+				while(pUnitNode != NULL)
 				{
-					// Don't go here if a general or admiral is already present
-					if(pTarget->getUnitByIndex(iUnitLoop)->AI_getUnitAIType() == UNITAI_GENERAL)
+					CvUnit* pTargetUnit = ::getUnit(*pUnitNode);
+					pUnitNode = pTarget->nextUnitNode(pUnitNode);
+					if(pTargetUnit)
 					{
-						bSkipCity = true;
-						break;
-					}
-					else if(pTarget->getUnitByIndex(iUnitLoop)->AI_getUnitAIType() == UNITAI_ADMIRAL)
-					{
-						bSkipCity = true;
-						break;
+						const UnitAITypes eUnitAI = pTargetUnit->AI_getUnitAIType();
+						if(eUnitAI == UNITAI_GENERAL || eUnitAI == UNITAI_ADMIRAL)
+						{
+							bSkipCity = true;
+							break;
+						}
 					}
 				}
 
@@ -4562,19 +4620,24 @@ void CvHomelandAI::ExecuteAdmiralMoves()
 			// Don't go here if a different general or admiral is already present
 			bool bSkipCity = false;
 			CvPlot* pTarget = pLoopCity->plot();
-			for(int iUnitLoop = 0; iUnitLoop < pTarget->getNumUnits(); iUnitLoop++)
+			const int iMyUnitID = pUnit->GetID();
+			const IDInfo* pUnitNode = pTarget->headUnitNode();
+			while(pUnitNode != NULL)
 			{
-				CvUnit *pLoopUnit = pTarget->getUnitByIndex(iUnitLoop);
-				if(pLoopUnit->AI_getUnitAIType() == UNITAI_GENERAL && pLoopUnit->GetID() != pUnit->GetID())
+				if(pUnitNode->iID != iMyUnitID)
 				{
-					bSkipCity = true;
-					break;
+					CvUnit* pLoopUnit = ::getUnit(*pUnitNode);
+					if(pLoopUnit)
+					{
+						const UnitAITypes eUnitAI = pLoopUnit->AI_getUnitAIType();
+						if(eUnitAI == UNITAI_GENERAL || eUnitAI == UNITAI_ADMIRAL)
+						{
+							bSkipCity = true;
+							break;
+						}
+					}
 				}
-				else if(pLoopUnit->AI_getUnitAIType() == UNITAI_ADMIRAL && pLoopUnit->GetID() != pUnit->GetID())
-				{
-					bSkipCity = true;
-					break;
-				}
+				pUnitNode = pTarget->nextUnitNode(pUnitNode);
 			}
 			if(bSkipCity)
 			{
@@ -5970,9 +6033,13 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 	UnitHandle pLoopUnit;
 	MoveUnitsArray::iterator it;
 
-	// Get the raw distance for all units
-	int iTargetX = pTarget->getX();
-	int iTargetY = pTarget->getY();
+	// Get the raw distance for all units (hoist target properties & pre-reject unreachable landmasses)
+	const int iTargetX = pTarget->getX();
+	const int iTargetY = pTarget->getY();
+	const bool bTargetWater = pTarget->isWater();
+	const int iTargetArea = pTarget->getArea();
+	bool bAnyNormal = false;
+	bool bAnyHigh = false;
 	
 	// Normal priority units
 	for(it = m_CurrentMoveUnits.begin(); it != m_CurrentMoveUnits.end(); ++it)
@@ -5980,15 +6047,17 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 		pLoopUnit = m_pPlayer->getUnit(it->GetID());
 		if(pLoopUnit)
 		{
-			// Make sure domain matches
-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
+			const DomainTypes eDom = pLoopUnit->getDomainType();
+			if((eDom == DOMAIN_SEA && !bTargetWater) || (eDom == DOMAIN_LAND && bTargetWater))
 			{
 				it->SetMovesToTarget(MAX_INT);
 				continue;
 			}
-
-			// Make sure we can move into the destination.  The path finder will do a similar check near the beginning, but it is best to get this out of the way before then
+			if(eDom == DOMAIN_LAND && pLoopUnit->getArea() != iTargetArea && pLoopUnit->IsAreaBoundLandUnit())
+			{
+				it->SetMovesToTarget(MAX_INT);
+				continue;
+			}
 			if(!pLoopUnit->canMoveInto(*pTarget, CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
 			{
 				it->SetMovesToTarget(MAX_INT);
@@ -5997,6 +6066,7 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 
 			int iPlotDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), iTargetX, iTargetY);
 			it->SetMovesToTarget(iPlotDistance);
+			bAnyNormal = true;
 		}
 	}
 
@@ -6006,15 +6076,17 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 		pLoopUnit = m_pPlayer->getUnit(it->GetID());
 		if(pLoopUnit)
 		{
-			// Make sure domain matches
-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
+			const DomainTypes eDom = pLoopUnit->getDomainType();
+			if((eDom == DOMAIN_SEA && !bTargetWater) || (eDom == DOMAIN_LAND && bTargetWater))
 			{
 				it->SetMovesToTarget(MAX_INT);
 				continue;
 			}
-
-			// Make sure we can move into the destination.  The path finder will do a similar check near the beginning, but it is best to get this out of the way before then
+			if(eDom == DOMAIN_LAND && pLoopUnit->getArea() != iTargetArea && pLoopUnit->IsAreaBoundLandUnit())
+			{
+				it->SetMovesToTarget(MAX_INT);
+				continue;
+			}
 			if(!pLoopUnit->canMoveInto(*pTarget, CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
 			{
 				it->SetMovesToTarget(MAX_INT);
@@ -6023,16 +6095,30 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
 
 			int iPlotDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), iTargetX, iTargetY);
 			it->SetMovesToTarget(iPlotDistance);
+			bAnyHigh = true;
 		}
 	}
 
-	// Sort by raw distance
-	std::stable_sort(m_CurrentMoveUnits.begin(), m_CurrentMoveUnits.end());
-	std::stable_sort(m_CurrentMoveHighPriorityUnits.begin(), m_CurrentMoveHighPriorityUnits.end());
-
-	// Find the one with the best true moves distance
-	GetClosestUnitByTurnsToTarget(m_CurrentMoveUnits, pTarget, iMaxTurns, &m_CurrentBestMoveUnit, &m_iCurrentBestMoveUnitTurns);
-	GetClosestUnitByTurnsToTarget(m_CurrentMoveHighPriorityUnits, pTarget, iMaxTurns, &m_CurrentBestMoveHighPriorityUnit, &m_iCurrentBestMoveHighPriorityUnitTurns);
+	if(bAnyNormal)
+	{
+		if(m_CurrentMoveUnits.size() > 1) std::stable_sort(m_CurrentMoveUnits.begin(), m_CurrentMoveUnits.end());
+		GetClosestUnitByTurnsToTarget(m_CurrentMoveUnits, pTarget, iMaxTurns, &m_CurrentBestMoveUnit, &m_iCurrentBestMoveUnitTurns);
+	}
+	else
+	{
+		m_CurrentBestMoveUnit = NULL;
+		m_iCurrentBestMoveUnitTurns = MAX_INT;
+	}
+	if(bAnyHigh)
+	{
+		if(m_CurrentMoveHighPriorityUnits.size() > 1) std::stable_sort(m_CurrentMoveHighPriorityUnits.begin(), m_CurrentMoveHighPriorityUnits.end());
+		GetClosestUnitByTurnsToTarget(m_CurrentMoveHighPriorityUnits, pTarget, iMaxTurns, &m_CurrentBestMoveHighPriorityUnit, &m_iCurrentBestMoveHighPriorityUnitTurns);
+	}
+	else
+	{
+		m_CurrentBestMoveHighPriorityUnit = NULL;
+		m_iCurrentBestMoveHighPriorityUnitTurns = MAX_INT;
+	}
 
 	return m_CurrentBestMoveHighPriorityUnit != NULL || m_CurrentBestMoveUnit != NULL;
 }

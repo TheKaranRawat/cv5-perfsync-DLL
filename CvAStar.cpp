@@ -109,7 +109,7 @@ CvAStar::CvAStar()
 	m_pBest = NULL;
 	m_pStackHead = NULL;
 
-	m_ppaaNodes = NULL;
+	m_pNodePool = NULL;
 
 	m_bIsMPCacheSafe = false;
 	m_bDataChangeInvalidatesCache = false;
@@ -126,15 +126,10 @@ CvAStar::~CvAStar()
 /// Frees allocated memory
 void CvAStar::DeInit()
 {
-	if (m_ppaaNodes != NULL)
+	if (m_pNodePool != NULL)
 	{
-		for (int iI = 0; iI < m_iColumns; iI++)
-		{
-			FFREEALIGNED(m_ppaaNodes[iI]);
-		}
-
-		FFREEALIGNED(m_ppaaNodes);
-		m_ppaaNodes = 0;
+		FFREEALIGNED(m_pNodePool);
+		m_pNodePool = NULL;
 	}
 }
 
@@ -179,15 +174,15 @@ void CvAStar::Initialize(int iColumns, int iRows, bool bWrapX, bool bWrapY, CvAP
 	m_pBest = NULL;
 	m_pStackHead = NULL;
 
-	m_ppaaNodes = reinterpret_cast<CvAStarNode **>(FMALLOCALIGNED(sizeof(CvAStarNode *) * m_iColumns, 64, c_eCiv5GameplayDLL, 0));
+	// One contiguous block for all nodes (column-major, see GetNode) instead of one allocation per column
+	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iColumns * m_iRows, 64, c_eCiv5GameplayDLL, 0));
 	for (iI = 0; iI < m_iColumns; iI++)
 	{
-		m_ppaaNodes[iI] = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iRows, 64, c_eCiv5GameplayDLL, 0));
 		for (iJ = 0; iJ < m_iRows; iJ++)
 		{
-			new (&m_ppaaNodes[iI][iJ]) CvAStarNode();
-			m_ppaaNodes[iI][iJ].m_iX = iI;
-			m_ppaaNodes[iI][iJ].m_iY = iJ;
+			CvAStarNode* pNode = new (&m_pNodePool[iI * m_iRows + iJ]) CvAStarNode();
+			pNode->m_iX = iI;
+			pNode->m_iY = iJ;
 		}
 	}
 }
@@ -222,7 +217,7 @@ bool CvAStar::GeneratePath(int iXstart, int iYstart, int iXdest, int iYdest, int
 		return false;
 	}
 
-	PREFETCH_FASTAR_NODE(&(m_ppaaNodes[iXdest][iYdest]));
+	PREFETCH_FASTAR_NODE(GetNode(iXdest, iYdest));
 
 	if (!bReuse)
 	{
@@ -247,14 +242,14 @@ bool CvAStar::GeneratePath(int iXstart, int iYstart, int iXdest, int iYdest, int
 			}
 		}
 
-		PREFETCH_FASTAR_NODE(&(m_ppaaNodes[iXstart][iYstart]));
+		PREFETCH_FASTAR_NODE(GetNode(iXstart, iYstart));
 
 		m_pBest = NULL;
 		m_pStackHead = NULL;
 
 		m_bForceReset = false;
 
-		temp = &(m_ppaaNodes[iXstart][iYstart]);
+		temp = GetNode(iXstart, iYstart);
 
 		temp->m_iKnownCost = 0;
 		if (udHeuristic == NULL)
@@ -287,7 +282,7 @@ bool CvAStar::GeneratePath(int iXstart, int iYstart, int iXdest, int iYdest, int
 
 	if (isValid(m_iXdest, m_iYdest))
 	{
-		temp = &(m_ppaaNodes[m_iXdest][m_iYdest]);
+		temp = GetNode(m_iXdest, m_iYdest);
 
 		if (temp->m_eCvAStarListType == CVASTARLIST_CLOSED)
 		{
@@ -413,10 +408,10 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		x += ((y >= 0) ? (y >> 1) : ((y - 1) / 2));
 		x = xRange(x);
 
-		PREFETCH_FASTAR_NODE(&(m_ppaaNodes[x][y]));
+		PREFETCH_FASTAR_NODE(GetNode(x, y));
 		if (isValid(x, y))
 		{
-			check = &(m_ppaaNodes[x][y]);
+			check = GetNode(x, y);
 
 			if (udFunc(udValid, node, check, 0, m_pData))
 			{
@@ -431,11 +426,11 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		for (int i = 0; i < iExtraChildren; i++)
 		{
 			udGetExtraChildFunc(node, i, x, y, this);
-			PREFETCH_FASTAR_NODE(&(m_ppaaNodes[x][y]));
+			PREFETCH_FASTAR_NODE(GetNode(x, y));
 
 			if (isValid(x, y))
 			{
-				check = &(m_ppaaNodes[x][y]);
+				check = GetNode(x, y);
 
 				if (udFunc(udValid, node, check, 0, m_pData))
 				{
@@ -751,7 +746,7 @@ void CvAStar::Push(CvAStarNode *node)
 
 	if (m_pStackHead == NULL)
 	{
-		m_pStackHead = &(m_ppaaNodes[node->m_iX][node->m_iY]);
+		m_pStackHead = GetNode(node->m_iX, node->m_iY);
 	}
 	else
 	{
@@ -1327,6 +1322,62 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
 	// Get a reference to the parent node cache data
 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
 
+	// Validity checks that do not depend on the path walked so far (land->water embark rule, foreign-occupied civilian tile)
+	// are done BEFORE walking the whole parent chain, so doomed nodes are rejected cheaply.
+	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+	if (unit_domain_type == DOMAIN_LAND)
+	{
+#if defined(MOD_PATHFINDER_TERRAFIRMA)
+		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#else
+		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#endif
+		{
+#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#else
+			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#endif
+			{
+				return FALSE;
+			}
+		}
+	}
+
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	{
+#endif
+		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+		{
+			const PlayerTypes eUnitPlayer = unit_owner;
+			const int iUnitCount = pToPlot->getNumUnits();
+			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+			{
+				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+				{
+#if defined(MOD_BUGFIX_RADARING)
+					if (MOD_BUGFIX_RADARING)
+					{
+						// Only if the player can see what's in the plot
+						if (pToPlot->isVisible(eUnitTeam))
+						{
+							return FALSE;
+						}
+					}
+					else
+#endif
+						return FALSE; // Plot occupied by another player
+				}
+			}
+		}
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	}
+#endif
+
 	// Loop through the current path until we find the path origin.
 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
 	// Please note that this can be an expensive loop as the path gets longer and longer, do as little work as possible in validating each node.
@@ -1421,60 +1472,6 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
 			iNumTurns = pNode->m_iData2;
 		}
 	}
-
-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
-	if (unit_domain_type == DOMAIN_LAND)
-	{
-#if defined(MOD_PATHFINDER_TERRAFIRMA)
-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#else
-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#endif
-		{
-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#else
-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#endif
-			{
-				return FALSE;
-			}
-		}
-	}
-
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	{
-#endif
-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
-		{
-			const PlayerTypes eUnitPlayer = unit_owner;
-			const int iUnitCount = pToPlot->getNumUnits();
-			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
-			{
-				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
-				{
-#if defined(MOD_BUGFIX_RADARING)
-					if (MOD_BUGFIX_RADARING)
-					{
-						// Only if the player can see what's in the plot
-						if (pToPlot->isVisible(eUnitTeam))
-						{
-							return FALSE;
-						}
-					}
-					else
-#endif
-						return FALSE; // Plot occupied by another player
-				}
-			}
-		}
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	}
-#endif
 
 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step
@@ -2787,7 +2784,7 @@ int JoinLandmass(CvAStarNode *parent, CvAStarNode *node, int data, const void *p
 CvTwoLayerPathFinder::CvTwoLayerPathFinder()
 {
 	CvAStar::CvAStar();
-	m_ppaaPartialMoveNodes = NULL;
+	m_pPartialMoveNodePool = NULL;
 }
 
 //	--------------------------------------------------------------------------------
@@ -2809,14 +2806,14 @@ void CvTwoLayerPathFinder::Initialize(int iColumns, int iRows, bool bWrapX, bool
 
 	CvAStar::Initialize(iColumns, iRows, bWrapX, bWrapY, IsPathDestFunc, DestValidFunc, HeuristicFunc, CostFunc, ValidFunc, NotifyChildFunc, NotifyListFunc, NULL, NULL, InitializeFunc, UninitializeFunc, pData);
 
-	m_ppaaPartialMoveNodes = FNEW(CvAStarNode *[m_iColumns], c_eCiv5GameplayDLL, 0);
+	m_pPartialMoveNodePool = FNEW(CvAStarNode[m_iColumns * m_iRows], c_eCiv5GameplayDLL, 0);
 	for (iI = 0; iI < m_iColumns; iI++)
 	{
-		m_ppaaPartialMoveNodes[iI] = FNEW(CvAStarNode[m_iRows], c_eCiv5GameplayDLL, 0);
 		for (iJ = 0; iJ < m_iRows; iJ++)
 		{
-			m_ppaaPartialMoveNodes[iI][iJ].m_iX = iI;
-			m_ppaaPartialMoveNodes[iI][iJ].m_iY = iJ;
+			CvAStarNode* pNode = &m_pPartialMoveNodePool[iI * m_iRows + iJ];
+			pNode->m_iX = iI;
+			pNode->m_iY = iJ;
 		}
 	}
 };
@@ -2827,22 +2824,11 @@ void CvTwoLayerPathFinder::DeInit()
 {
 	CvAStar::DeInit();
 
-	if (m_ppaaPartialMoveNodes != NULL)
+	if (m_pPartialMoveNodePool != NULL)
 	{
-		for (int iI = 0; iI < m_iColumns; iI++)
-		{
-			SAFE_DELETE_ARRAY(m_ppaaPartialMoveNodes[iI]);
-		}
-
-		SAFE_DELETE_ARRAY(m_ppaaPartialMoveNodes);
+		SAFE_DELETE_ARRAY(m_pPartialMoveNodePool);
+		m_pPartialMoveNodePool = NULL;
 	}
-}
-
-//	--------------------------------------------------------------------------------
-/// Return a node from the second layer of A-star nodes (for the partial moves)
-CvAStarNode *CvTwoLayerPathFinder::GetPartialMoveNode(int iCol, int iRow)
-{
-	return &(m_ppaaPartialMoveNodes[iCol][iRow]);
 }
 
 //	--------------------------------------------------------------------------------
@@ -3509,6 +3495,51 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 	// Get a reference to the parent node cache data
 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
 
+	// Validity checks that do not depend on the path walked so far (land->water embark rule, foreign-occupied civilian tile)
+	// are done BEFORE walking the whole parent chain, so doomed nodes are rejected cheaply.
+	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+	if (unit_domain_type == DOMAIN_LAND)
+	{
+#if defined(MOD_PATHFINDER_TERRAFIRMA)
+		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#else
+		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+#endif
+		{
+#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#else
+			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+#endif
+			{
+				return FALSE;
+			}
+		}
+	}
+
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	{
+#endif
+		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+		{
+			const PlayerTypes eUnitPlayer = unit_owner;
+			const int iUnitCount = pToPlot->getNumUnits();
+			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+			{
+				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+				{
+					return FALSE; // Plot occupied by another player
+				}
+			}
+		}
+#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+	}
+#endif
+
 	// Loop through the current path until we find the path origin.
 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
 	// Please note that this can be an expensive loop as the path gets longer and longer, do as little work as possible in validating each node.
@@ -3604,49 +3635,6 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
 			iNumTurns = pNode->m_iData2;
 		}
 	}
-
-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
-	if (unit_domain_type == DOMAIN_LAND)
-	{
-#if defined(MOD_PATHFINDER_TERRAFIRMA)
-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#else
-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
-#endif
-		{
-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#else
-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
-#endif
-			{
-				return FALSE;
-			}
-		}
-	}
-
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	{
-#endif
-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
-		{
-			const PlayerTypes eUnitPlayer = unit_owner;
-			const int iUnitCount = pToPlot->getNumUnits();
-			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
-			{
-				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
-				{
-					return FALSE; // Plot occupied by another player
-				}
-			}
-		}
-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
-	}
-#endif
 
 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step

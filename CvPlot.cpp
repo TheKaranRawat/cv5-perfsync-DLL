@@ -734,14 +734,15 @@ void CvPlot::updateCenterUnit()
 //	--------------------------------------------------------------------------------
 void CvPlot::verifyUnitValidPlot()
 {
+	// Zen5 Wave 17: skip 400-byte FStaticVector construction/teardown on ~95% empty plots
+	IDInfo* pUnitNode = headUnitNode();
+	if(pUnitNode == NULL)
+	{
+		return;
+	}
+
 	FStaticVector<IDInfo, 50, true, c_eCiv5GameplayDLL, 0> oldUnitList;
-
-	IDInfo* pUnitNode;
 	CvUnit* pLoopUnit;
-
-	oldUnitList.clear();
-
-	pUnitNode = headUnitNode();
 
 	while(pUnitNode != NULL)
 	{
@@ -899,13 +900,14 @@ void CvPlot::nukeExplosion(int iDamageLevel, CvUnit*)
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentToArea(int iAreaID) const
 {
-
+	const int iX = getX();
+	const int iY = getY();
 	CvPlot* pAdjacentPlot;
 	int iI;
 
 	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
+		pAdjacentPlot = plotDirection(iX, iY, ((DirectionTypes)iI));
 
 		if(pAdjacentPlot != NULL)
 		{
@@ -986,12 +988,14 @@ bool CvPlot::isAdjacent(const CvPlot* pPlot) const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentToLand() const
 {
+	const int iX = getX();
+	const int iY = getY();
 	CvPlot* pAdjacentPlot;
 	int iI;
 
 	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
+		pAdjacentPlot = plotDirection(iX, iY, ((DirectionTypes)iI));
 
 		if(pAdjacentPlot != NULL)
 		{
@@ -1022,6 +1026,8 @@ bool CvPlot::isShallowWater() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentToShallowWater() const
 {
+	const int iX = getX();
+	const int iY = getY();
 	CvPlot* pAdjacentPlot;
 	int iI;
 
@@ -1029,7 +1035,7 @@ bool CvPlot::isAdjacentToShallowWater() const
 
 	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
+		pAdjacentPlot = plotDirection(iX, iY, ((DirectionTypes)iI));
 
 		if(pAdjacentPlot != NULL)
 		{
@@ -1859,6 +1865,10 @@ bool CvPlot::canSeePlot(const CvPlot* pPlot, TeamTypes eTeam, int iRange, Direct
 
 	if(iDistance <= iRange)
 	{
+		if(iDistance == 1 && eFacingDirection == NO_DIRECTION)
+		{
+			return true;
+		}
 		//find displacement
 		int dy = destY - startY;
 
@@ -3005,11 +3015,23 @@ const UnitHandle CvPlot::getBestDefender(PlayerTypes eOwner, PlayerTypes eAttack
 	}
 #endif
 	pUnitNode = headUnitNode();
+	if(pUnitNode == NULL)
+	{
+		return pBestUnit;
+	}
 
 	while(pUnitNode != NULL)
 	{
-		pLoopUnit = GetPlayerUnit(*pUnitNode);
+		const IDInfo kNode = *pUnitNode;
 		pUnitNode = nextUnitNode(pUnitNode);
+
+		// Units of any other owner can never match below, so skip them before the unit lookup
+		if(eOwner != NO_PLAYER && kNode.eOwner != eOwner)
+		{
+			continue;
+		}
+
+		pLoopUnit = GetPlayerUnit(kNode);
 
 		if(pLoopUnit && (bNoncombatAllowed || pLoopUnit->IsCanDefend()) && pLoopUnit != pAttacker)	// Does the unit exist, and can it fight, or do we care if it can't fight?
 		{
@@ -3138,6 +3160,12 @@ int CvPlot::defenseModifier(TeamTypes eDefender, bool, bool bHelp) const
 		}
 	}
 
+	// Wave 41: early-return when eDefender == NO_TEAM (saves improvement + dead getPlotCity() lookup on 550K+ TAMap calls/turn)
+	if(eDefender == NO_TEAM)
+	{
+		return iModifier;
+	}
+
 	if(bHelp)
 	{
 		eImprovement = getRevealedImprovementType(GC.getGame().getActiveTeam());
@@ -3149,7 +3177,7 @@ int CvPlot::defenseModifier(TeamTypes eDefender, bool, bool bHelp) const
 
 	if(eImprovement != NO_IMPROVEMENT && !IsImprovementPillaged())
 	{
-		if(eDefender != NO_TEAM && (getTeam() == NO_TEAM || GET_TEAM(eDefender).isFriendlyTerritory(getTeam())))
+		if(getTeam() == NO_TEAM || GET_TEAM(eDefender).isFriendlyTerritory(getTeam()))
 		{
 			CvImprovementEntry* pkImprovement = GC.getImprovementInfo(eImprovement);
 			if (pkImprovement)
@@ -3157,15 +3185,7 @@ int CvPlot::defenseModifier(TeamTypes eDefender, bool, bool bHelp) const
 		}
 	}
 
-	if(!bHelp)
-	{
-		pCity = getPlotCity();
-
-		if(pCity != NULL)
-		{
-		}
-	}
-
+	(void)pCity;
 	return iModifier;
 }
 
@@ -3232,21 +3252,20 @@ bool CvPlot::isAdjacentOwned() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentPlayer(PlayerTypes ePlayer, bool bLandOnly) const
 {
-	CvPlot* pAdjacentPlot;
-	int iI;
+	CvMap& kMap = GC.getMap();
+	const int iBaseHexX = xToHexspaceX(m_iX, m_iY);
+	const int* pDirX = GC.getPlotDirectionX();
+	const int* pDirY = GC.getPlotDirectionY();
 
-	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
+	for(int iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pAdjacentPlot != NULL)
+		const int iNY = m_iY + pDirY[iI];
+		CvPlot* pAdjacentPlot = kMap.plot(hexspaceXToX(iBaseHexX + pDirX[iI], iNY), iNY);
+		if(pAdjacentPlot != NULL && pAdjacentPlot->getOwner() == ePlayer)
 		{
-			if(pAdjacentPlot->getOwner() == ePlayer)
+			if(!bLandOnly || !(pAdjacentPlot->isWater()))
 			{
-				if(!bLandOnly || !(pAdjacentPlot->isWater()))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 	}
@@ -3281,21 +3300,20 @@ bool CvPlot::IsAdjacentOwnedByOtherTeam(TeamTypes eTeam) const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isAdjacentTeam(TeamTypes eTeam, bool bLandOnly) const
 {
-	CvPlot* pAdjacentPlot;
-	int iI;
+	CvMap& kMap = GC.getMap();
+	const int iBaseHexX = xToHexspaceX(m_iX, m_iY);
+	const int* pDirX = GC.getPlotDirectionX();
+	const int* pDirY = GC.getPlotDirectionY();
 
-	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
+	for(int iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
-		if(pAdjacentPlot != NULL)
+		const int iNY = m_iY + pDirY[iI];
+		CvPlot* pAdjacentPlot = kMap.plot(hexspaceXToX(iBaseHexX + pDirX[iI], iNY), iNY);
+		if(pAdjacentPlot != NULL && pAdjacentPlot->getTeam() == eTeam)
 		{
-			if(pAdjacentPlot->getTeam() == eTeam)
+			if(!bLandOnly || !(pAdjacentPlot->isWater()))
 			{
-				if(!bLandOnly || !(pAdjacentPlot->isWater()))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 	}
@@ -3368,14 +3386,16 @@ CvCity* CvPlot::GetAdjacentCity(bool bLandOnly) const
 /// Number of adjacent tiles owned by another team (or unowned)
 int CvPlot::GetNumAdjacentDifferentTeam(TeamTypes eTeam, bool bIgnoreWater) const
 {
-	CvPlot* pAdjacentPlot;
-	int iI;
+	CvMap& kMap = GC.getMap();
+	const int iBaseHexX = xToHexspaceX(m_iX, m_iY);
+	const int* pDirX = GC.getPlotDirectionX();
+	const int* pDirY = GC.getPlotDirectionY();
 	int iRtnValue = 0;
 
-	for(iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
+	for(int iI = 0; iI < NUM_DIRECTION_TYPES; ++iI)
 	{
-		pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
-
+		const int iNY = m_iY + pDirY[iI];
+		CvPlot* pAdjacentPlot = kMap.plot(hexspaceXToX(iBaseHexX + pDirX[iI], iNY), iNY);
 		if(pAdjacentPlot != NULL)
 		{
 			if(bIgnoreWater && pAdjacentPlot->isWater())
@@ -3568,19 +3588,13 @@ bool CvPlot::isActiveVisible() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isVisibleToCivTeam() const
 {
-	int iI;
-
-	for(iI = 0; iI < MAX_CIV_TEAMS; ++iI)
+	for(int iI = 0; iI < MAX_CIV_TEAMS; ++iI)
 	{
-		if(GET_TEAM((TeamTypes)iI).isAlive())
+		if(getVisibilityCount((TeamTypes)iI) > 0 && GET_TEAM((TeamTypes)iI).isAlive())
 		{
-			if(isVisible(((TeamTypes)iI)))
-			{
-				return true;
-			}
+			return true;
 		}
 	}
-
 	return false;
 }
 
@@ -3588,24 +3602,17 @@ bool CvPlot::isVisibleToCivTeam() const
 //	--------------------------------------------------------------------------------
 bool CvPlot::isVisibleToEnemyTeam(TeamTypes eFriendlyTeam) const
 {
-	int iI;
-
-	for(iI = 0; iI < MAX_CIV_TEAMS; ++iI)
+	for(int iI = 0; iI < MAX_CIV_TEAMS; ++iI)
 	{
-		CvTeam& kTeam = GET_TEAM((TeamTypes)iI);
-
-		if(kTeam.isAlive())
+		if(getVisibilityCount((TeamTypes)iI) > 0)
 		{
-			if(kTeam.isAtWar(eFriendlyTeam))
+			CvTeam& kTeam = GET_TEAM((TeamTypes)iI);
+			if(kTeam.isAlive() && kTeam.isAtWar(eFriendlyTeam))
 			{
-				if(isVisible(((TeamTypes)iI)))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 	}
-
 	return false;
 }
 
@@ -4003,21 +4010,22 @@ bool CvPlot::isVisibleEnemyDefender(const CvUnit* pUnit) const
 //	-----------------------------------------------------------------------------------------------
 CvUnit* CvPlot::getVisibleEnemyDefender(PlayerTypes ePlayer)
 {
+	// Zen5 Wave 22: skip own units before GetPlayerUnit() and check cheap IsCanDefend()+isEnemy() BEFORE isInvisible()
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnitNode)
 	{
-		TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
+		const TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
+			if(kNode.eOwner == ePlayer)
+				continue;
 
-			if(pLoopUnit && !pLoopUnit->isInvisible(eTeam, false))
+			const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+			if(pLoopUnit && pLoopUnit->IsCanDefend() && isEnemy(pLoopUnit, eTeam, false) && !pLoopUnit->isInvisible(eTeam, false))
 			{
-				if(pLoopUnit->IsCanDefend() && isEnemy(pLoopUnit, eTeam, false))
-				{
-					return const_cast<CvUnit*>(pLoopUnit);
-				}
+				return const_cast<CvUnit*>(pLoopUnit);
 			}
 		}
 		while(pUnitNode != NULL);
@@ -4029,6 +4037,7 @@ CvUnit* CvPlot::getVisibleEnemyDefender(PlayerTypes ePlayer)
 //	-----------------------------------------------------------------------------------------------
 int CvPlot::getNumDefenders(PlayerTypes ePlayer) const
 {
+	// Zen5 Wave 22: check kNode.eOwner == ePlayer BEFORE GetPlayerUnit()
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnitNode != NULL)
 	{
@@ -4037,12 +4046,13 @@ int CvPlot::getNumDefenders(PlayerTypes ePlayer) const
 
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
 
-			if(pLoopUnit)
+			if(kNode.eOwner == ePlayer)
 			{
-				if(pLoopUnit->getOwner() == ePlayer && pLoopUnit->IsCanDefend())
+				const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+				if(pLoopUnit && pLoopUnit->IsCanDefend())
 				{
 					++iCount;
 				}
@@ -4058,25 +4068,27 @@ int CvPlot::getNumDefenders(PlayerTypes ePlayer) const
 //	-----------------------------------------------------------------------------------------------
 int CvPlot::getNumVisibleEnemyDefenders(const CvUnit* pUnit) const
 {
+	// Zen5 Wave 22: check cheap IsCanDefend()+isEnemy() BEFORE isInvisible()
 	CvAssertMsg(pUnit, "Source unit must be valid");
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnit && pUnitNode)
 	{
-		TeamTypes eTeam = GET_PLAYER(pUnit->getOwner()).getTeam();
-		bool bAlwaysHostile = pUnit->isAlwaysHostile(*this);
+		const PlayerTypes eOwner = pUnit->getOwner();
+		const TeamTypes eTeam = GET_PLAYER(eOwner).getTeam();
+		const bool bAlwaysHostile = pUnit->isAlwaysHostile(*this);
 		int iCount = 0;
 
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
+			if(kNode.eOwner == eOwner)
+				continue;
 
-			if(pLoopUnit && !pLoopUnit->isInvisible(eTeam, false))
+			const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+			if(pLoopUnit && pLoopUnit->IsCanDefend() && isEnemy(pLoopUnit, eTeam, bAlwaysHostile) && !pLoopUnit->isInvisible(eTeam, false))
 			{
-				if(pLoopUnit->IsCanDefend() && isEnemy(pLoopUnit, eTeam, bAlwaysHostile))
-				{
-					++iCount;
-				}
+				++iCount;
 			}
 		}
 		while(pUnitNode != NULL);
@@ -4119,23 +4131,24 @@ int CvPlot::getNumVisiblePotentialEnemyDefenders(const CvUnit* pUnit) const
 //	-----------------------------------------------------------------------------------------------
 bool CvPlot::isVisibleEnemyUnit(PlayerTypes ePlayer) const
 {
+	// Zen5 Wave 22: skip own units before GetPlayerUnit() and check isEnemy() BEFORE isInvisible()
 	CvAssertMsg(ePlayer != NO_PLAYER, "Source player must be valid");
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnitNode)
 	{
-		TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
+		const TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
 
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
+			if(kNode.eOwner == ePlayer)
+				continue;
 
-			if(pLoopUnit && !pLoopUnit->isInvisible(eTeam, false))
+			const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+			if(pLoopUnit && isEnemy(pLoopUnit, eTeam, false) && !pLoopUnit->isInvisible(eTeam, false))
 			{
-				if(isEnemy(pLoopUnit, eTeam, false))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 		while(pUnitNode != NULL);
@@ -4147,24 +4160,26 @@ bool CvPlot::isVisibleEnemyUnit(PlayerTypes ePlayer) const
 //	-----------------------------------------------------------------------------------------------
 bool CvPlot::isVisibleEnemyUnit(const CvUnit* pUnit) const
 {
+	// Zen5 Wave 22: skip own units before GetPlayerUnit() and check isEnemy() BEFORE isInvisible()
 	CvAssertMsg(pUnit, "Source unit must be valid");
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnit && pUnitNode)
 	{
-		TeamTypes eTeam = GET_PLAYER(pUnit->getOwner()).getTeam();
-		bool bAlwaysHostile = pUnit->isAlwaysHostile(*this);
+		const PlayerTypes eOwner = pUnit->getOwner();
+		const TeamTypes eTeam = GET_PLAYER(eOwner).getTeam();
+		const bool bAlwaysHostile = pUnit->isAlwaysHostile(*this);
 
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
+			if(kNode.eOwner == eOwner)
+				continue;
 
-			if(pLoopUnit && !pLoopUnit->isInvisible(eTeam, false))
+			const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+			if(pLoopUnit && isEnemy(pLoopUnit, eTeam, bAlwaysHostile) && !pLoopUnit->isInvisible(eTeam, false))
 			{
-				if(isEnemy(pLoopUnit, eTeam, bAlwaysHostile))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 		while(pUnitNode != NULL);
@@ -4176,23 +4191,24 @@ bool CvPlot::isVisibleEnemyUnit(const CvUnit* pUnit) const
 //	-----------------------------------------------------------------------------------------------
 bool CvPlot::isVisibleOtherUnit(PlayerTypes ePlayer) const
 {
+	// Zen5 Wave 22: skip own units before GetPlayerUnit() and check isOtherTeam() BEFORE isInvisible()
 	CvAssertMsg(ePlayer != NO_PLAYER, "Source player must be valid");
 	const IDInfo* pUnitNode = m_units.head();
 	if(pUnitNode)
 	{
-		TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
+		const TeamTypes eTeam = GET_PLAYER(ePlayer).getTeam();
 
 		do
 		{
-			const CvUnit* pLoopUnit = GetPlayerUnit(*pUnitNode);
+			const IDInfo kNode = *pUnitNode;
 			pUnitNode = m_units.next(pUnitNode);
+			if(kNode.eOwner == ePlayer)
+				continue;
 
-			if(pLoopUnit && !pLoopUnit->isInvisible(eTeam, false))
+			const CvUnit* pLoopUnit = GetPlayerUnit(kNode);
+			if(pLoopUnit && isOtherTeam(pLoopUnit, eTeam) && !pLoopUnit->isInvisible(eTeam, false))
 			{
-				if(isOtherTeam(pLoopUnit, eTeam))
-				{
-					return true;
-				}
+				return true;
 			}
 		}
 		while(pUnitNode != NULL);
@@ -4278,6 +4294,12 @@ int CvPlot::getNumFriendlyUnitsOfType(const CvUnit* pUnit, bool bBreakOnUnitLimi
 
 	// slewis - trying to break the 1upt for trade units
 	if (pUnit->isTrade())
+	{
+		return 0;
+	}
+
+	// Nothing on the plot, nothing to count
+	if(headUnitNode() == NULL)
 	{
 		return 0;
 	}
@@ -8904,20 +8926,24 @@ PlotVisibilityChangeResult CvPlot::changeVisibilityCount(TeamTypes eTeam, int iC
 					}
 				}
 
-				// If there are any Units here, meet their owners
-				for(int iUnitLoop = 0; iUnitLoop < getNumUnits(); iUnitLoop++)
+				// Zen5 Wave 17: O(U) headUnitNode() traversal with empty-plot fast path & hasMet guard
+				const IDInfo* pVisUnitNode = headUnitNode();
+				if(pVisUnitNode != NULL)
 				{
-					// If the AI spots a human Unit, don't meet - wait for the human to find the AI
-					CvUnit* loopUnit = getUnitByIndex(iUnitLoop);
-
-					if(!loopUnit) continue;
-
-					if(!GET_TEAM(eTeam).isHuman() && loopUnit->isHuman())
+					CvTeam& kVisTeam = GET_TEAM(eTeam);
+					const bool bVisTeamHuman = kVisTeam.isHuman();
+					while(pVisUnitNode != NULL)
 					{
-						continue;
+						const CvUnit* loopUnit = GetPlayerUnit(*pVisUnitNode);
+						pVisUnitNode = nextUnitNode(pVisUnitNode);
+						if(!loopUnit) continue;
+						if(!bVisTeamHuman && loopUnit->isHuman()) continue;
+						const TeamTypes eLoopUnitTeam = loopUnit->getTeam();
+						if(!kVisTeam.isHasMet(eLoopUnitTeam))
+						{
+							kVisTeam.meet(eLoopUnitTeam, false);
+						}
 					}
-
-					GET_TEAM(eTeam).meet(loopUnit->getTeam(), false);
 				}
 
 				// If there's a City here, meet its owner

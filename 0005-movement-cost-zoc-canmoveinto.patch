@@ -1,0 +1,772 @@
+diff --git a/CvUnit.cpp b/CvUnit.cpp
+index 7a15f61..7d797ec 100644
+--- a/CvUnit.cpp
++++ b/CvUnit.cpp
+@@ -2598,7 +2598,11 @@ bool CvUnit::canEnterTerritory(TeamTypes eTeam, bool bIgnoreRightOfPassage, bool
+ 		return true;
+ 	}
+ 
+-	TeamTypes eMyTeam = GET_PLAYER(getOwner()).getTeam();
++	const TeamTypes eMyTeam = getTeam();
++	if(eTeam == eMyTeam)
++	{
++		return true;
++	}
+ 
+ 	CvTeam& kMyTeam = GET_TEAM(eMyTeam);
+ 	CvTeam& kTheirTeam = GET_TEAM(eTeam);
+@@ -2771,7 +2775,8 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
+ 
+ 	TeamTypes eTeam = getTeam();
+ 
+-	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, enterPlot.getPlotCity() != NULL, bMoveFlags & MOVEFLAG_DECLARE_WAR))
++	const bool bDeclareWarFlag = (bMoveFlags & MOVEFLAG_DECLARE_WAR) != 0;
++	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, bDeclareWarFlag && enterPlot.isCity(), bDeclareWarFlag))
+ 	{
+ 		if(enterPlot.getFeatureType() != NO_FEATURE && enterPlot.getRouteType() == NO_ROUTE)  // assume that all units can use roads and rails
+ 		{
+@@ -3125,6 +3130,10 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 		return false;
+ 	}
+ 
++	// Look up the plot's city and whether it is an enemy city once instead of up to 6 times below
++	const CvCity* pPlotCity = plot.getPlotCity();
++	const bool bIsEnemyCity = (pPlotCity != NULL && isEnemy(pPlotCity->getTeam(), &plot));
++
+ 	// Added in Civ 5: Destination plots can't allow stacked Units of the same type
+ #if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+ 	if((bMoveFlags & MOVEFLAG_DESTINATION) && (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS || !IsCivilianUnit()))
+@@ -3162,7 +3171,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 	{
+ 		if(!(bMoveFlags & MOVEFLAG_ATTACK))
+ 		{
+-			if(plot.isEnemyCity(*this))
++			if(bIsEnemyCity)
+ 			{
+ 				return false;
+ 			}
+@@ -3186,14 +3195,14 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 		}
+ 
+ 		// Does unit only attack cities?
+-		if(IsCityAttackOnly() && !plot.isEnemyCity(*this) && plot.getBestDefender(NO_PLAYER))
++		if(IsCityAttackOnly() && !bIsEnemyCity && plot.getBestDefender(NO_PLAYER))
+ 		{
+ 			return false;
+ 		}
+ 	}
+ 
+ 	// Can't enter an enemy city until it's "defeated"
+-	if(plot.isEnemyCity(*this))
++	if(bIsEnemyCity)
+ 	{
+ 		if(plot.getPlotCity()->getDamage() < plot.getPlotCity()->GetMaxHitPoints() && !(bMoveFlags & MOVEFLAG_ATTACK))
+ 		{
+@@ -3282,7 +3291,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 					if(plot.isVisibleEnemyUnit(this) != (bMoveFlags & MOVEFLAG_ATTACK))
+ 					{
+ 						// Prevent an attack from failing if a city is empty but still an "enemy" capable of being attacked (this wouldn't happen before in Civ 4)
+-						if(!(bMoveFlags & MOVEFLAG_ATTACK) || !plot.isEnemyCity(*this))
++						if(!(bMoveFlags & MOVEFLAG_ATTACK) || !bIsEnemyCity)
+ 						{
+ 							if(!(bMoveFlags & MOVEFLAG_DECLARE_WAR) || (plot.isVisibleOtherUnit(getOwner()) != (bMoveFlags & MOVEFLAG_ATTACK) && !((bMoveFlags & MOVEFLAG_ATTACK) && plot.getPlotCity() && !isNoCapture())))
+ 							{
+@@ -3330,21 +3339,37 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 			}
+ 
+ 			bool bPlotContainsCombat = false;
+-			if(plot.getNumUnits())
+-			{
+-				for(int iUnitLoop = 0; iUnitLoop < plot.getNumUnits(); iUnitLoop++)
++			const IDInfo* pUnitNode = plot.headUnitNode();
++			if(pUnitNode != NULL)
++			{
++				// Walk the unit list once (O(U)) instead of getUnitByIndex() per unit (O(U^2)); our own units are never at war with us
++				const PlayerTypes eMyOwner = getOwner();
++				const CvTeam& kMyTeam = GET_TEAM(getTeam());
++				const IDInfo* pIter = pUnitNode;
++				while(pIter != NULL)
+ 				{
+-					CvUnit* loopUnit = plot.getUnitByIndex(iUnitLoop);
++					const PlayerTypes eNodeOwner = pIter->eOwner;
++					const int iNodeID = pIter->iID;
++					pIter = plot.nextUnitNode(pIter);
+ 
+-					if(loopUnit && GET_TEAM(getTeam()).isAtWar(plot.getUnitByIndex(iUnitLoop)->getTeam()))
++					if(eNodeOwner == eMyOwner || eNodeOwner < 0 || eNodeOwner >= MAX_PLAYERS)
+ 					{
+-						bEnemyUnitPresent = true;
+-						if(!loopUnit->IsDead() && loopUnit->isInCombat())
++						continue;
++					}
++
++					CvPlayer& kNodePlayer = GET_PLAYER(eNodeOwner);
++					if(kMyTeam.isAtWar(kNodePlayer.getTeam()))
++					{
++						CvUnit* loopUnit = kNodePlayer.getUnit(iNodeID);
++						if(loopUnit)
+ 						{
+-							if(loopUnit->getCombatUnit() != this)
++							bEnemyUnitPresent = true;
++							if(!loopUnit->IsDead() && loopUnit->isInCombat() && loopUnit->getCombatUnit() != this)
++							{
+ 								bPlotContainsCombat = true;
++							}
++							break;
+ 						}
+-						break;
+ 					}
+ 				}
+ 			}
+@@ -3356,12 +3381,12 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
+ 
+ 			if(!isHuman() || plot.isVisible(getTeam()) || bEmbarkedAndAdjacent)
+ 			{
+-				if(plot.isEnemyCity(*this))
++				if(bIsEnemyCity)
+ 				{
+ 					return false;
+ 				}
+ 
+-				if(plot.isVisibleEnemyUnit(this) || (bEmbarkedAndAdjacent && bEnemyUnitPresent))
++				if(pUnitNode != NULL && (plot.isVisibleEnemyUnit(this) || (bEmbarkedAndAdjacent && bEnemyUnitPresent)))
+ 				{
+ 					return false;
+ 				}
+@@ -5726,12 +5751,13 @@ bool CvUnit::canHeal(const CvPlot* pPlot, bool bTestVisible) const
+ 				int iBestDefenderValue = 0;
+ 				int iBestDefenderID = 0;
+ 
+-				for(int iUnitLoop = 0; iUnitLoop < plot()->getNumUnits(); iUnitLoop++)
+-				{
+-					pUnit = plot()->getUnitByIndex(iUnitLoop);
+-
+-					// Only check land Units vs one another, Naval Units vs one another, etc.
+-					if(pUnit->getDomainType() == getDomainType())
++			// Zen5 Wave 27: O(U) linked-list walk instead of O(U^2) getUnitByIndex
++			CvPlot* pMyPlot = plot();
++			const DomainTypes eMyDomain = getDomainType();
++			for(IDInfo* pUnitNode = pMyPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pMyPlot->nextUnitNode(pUnitNode))
++			{
++				pUnit = ::getUnit(*pUnitNode);
++				if(pUnit != NULL && pUnit->getDomainType() == eMyDomain)
+ 					{
+ 						if(pUnit->GetBaseCombatStrength() > iBestDefenderValue)
+ 						{
+@@ -9779,28 +9805,32 @@ bool CvUnit::repairFleet()
+ 	if(!canRepairFleet(pPlot))
+ 		return false;
+ 
+-	// Do the repairing - first this hex
+-	int iUnitLoop;
+-	for (iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
++	// Zen5 Wave 27: O(U) linked-list walk + owner pre-filter in repairFleet
++	const PlayerTypes eMyOwner = getOwner();
++	for(IDInfo* pUnitNode = pPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pPlot->nextUnitNode(pUnitNode))
+ 	{
+-		CvUnit *pUnit = pPlot->getUnitByIndex(iUnitLoop);
+-		if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
++		if(pUnitNode->eOwner != eMyOwner) continue;
++		CvUnit *pUnit = ::getUnit(*pUnitNode);
++		if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+ 		{
+ 			pUnit->changeDamage(-pUnit->getDamage());
+ 		}
+ 	}
+ 
+ 	// And then all adjacent
++	const int iMyX = getX();
++	const int iMyY = getY();
+ 	for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+ 	{
+-		CvPlot *pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
++		CvPlot *pAdjacentPlot = plotDirection(iMyX, iMyY, ((DirectionTypes)iI));
+ 
+ 		if(pAdjacentPlot != NULL)
+ 		{
+-			for (iUnitLoop = 0; iUnitLoop < pAdjacentPlot->getNumUnits(); iUnitLoop++)
+-			{	
+-				CvUnit *pUnit = pAdjacentPlot->getUnitByIndex(iUnitLoop);
+-				if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
++			for(IDInfo* pUnitNode = pAdjacentPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pAdjacentPlot->nextUnitNode(pUnitNode))
++			{
++				if(pUnitNode->eOwner != eMyOwner) continue;
++				CvUnit *pUnit = ::getUnit(*pUnitNode);
++				if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+ 				{
+ 					pUnit->changeDamage(-pUnit->getDamage());
+ 				}
+@@ -11567,9 +11597,20 @@ SpecialUnitTypes CvUnit::getSpecialUnitType() const
+ //	--------------------------------------------------------------------------------
+ bool CvUnit::IsGreatPerson() const
+ {
+-	SpecialUnitTypes eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
++	// Cache the DB lookup for SPECIALUNIT_PEOPLE (this is called very often); refresh if the info table changed
++	static int s_iCachedNumSpecialUnits = -1;
++	static const void* s_pCachedFirstSpecialUnitInfo = NULL;
++	static SpecialUnitTypes s_eSpecialUnitGreatPerson = NO_SPECIALUNIT;
++	const int iNumSpecial = GC.getNumSpecialUnitInfos();
++	const void* pFirstSpecialUnitInfo = (iNumSpecial > 0) ? (const void*)GC.getSpecialUnitInfo((SpecialUnitTypes)0) : NULL;
++	if(s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
++	{
++		s_iCachedNumSpecialUnits = iNumSpecial;
++		s_pCachedFirstSpecialUnitInfo = pFirstSpecialUnitInfo;
++		s_eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
++	}
+ 
+-	return (getSpecialUnitType() == eSpecialUnitGreatPerson);
++	return (getSpecialUnitType() == s_eSpecialUnitGreatPerson);
+ }
+ 
+ //	--------------------------------------------------------------------------------
+@@ -12222,17 +12263,53 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
+ 	if(isBarbarian())
+ 		return iPenalty;
+ 
++	// Zen5 Wave 21: DB-keyed per-UnitType required strategic resources cache.
++	// ~75% of unit types require 0 strategic resources (instant O(1) return);
++	// remaining ~25% inspect only their 1-2 required resources instead of all 45.
++	static int s_iCachedNumUnits = -1;
++	static int s_iCachedNumRes = -1;
++	static const void* s_pCachedFirstUnitInfo = NULL;
++	static std::vector< std::vector<ResourceTypes> > s_vvUnitReqRes;
++	const int iNumUnits = GC.getNumUnitInfos();
++	const int iNumRes = GC.getNumResourceInfos();
++	const void* pFirstUnitInfo = (iNumUnits > 0) ? (const void*)GC.getUnitInfo((UnitTypes)0) : NULL;
++	if(s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
++	{
++		s_iCachedNumUnits = iNumUnits;
++		s_iCachedNumRes = iNumRes;
++		s_pCachedFirstUnitInfo = pFirstUnitInfo;
++		s_vvUnitReqRes.assign(iNumUnits > 0 ? iNumUnits : 0, std::vector<ResourceTypes>());
++		for(int iU = 0; iU < iNumUnits; ++iU)
++		{
++			CvUnitEntry* pInfo = GC.getUnitInfo((UnitTypes)iU);
++			if(pInfo)
++			{
++				for(int iR = 0; iR < iNumRes; ++iR)
++				{
++					if(pInfo->GetResourceQuantityRequirement(iR) > 0)
++					{
++						s_vvUnitReqRes[iU].push_back((ResourceTypes)iR);
++					}
++				}
++			}
++		}
++	}
++
++	const int iMyUnitType = (int)getUnitType();
++	if(iMyUnitType < 0 || iMyUnitType >= (int)s_vvUnitReqRes.size())
++		return 0;
++	const std::vector<ResourceTypes>& vReq = s_vvUnitReqRes[iMyUnitType];
++	if(vReq.empty())
++		return 0;
++
+ 	CvPlayerAI& kPlayer = GET_PLAYER(getOwner());
++	const bool bIsMinor = kPlayer.isMinorCiv();
+ 
+-	// Loop through all resources
+-	ResourceTypes eResource;
+-	int iNumResourceInfos = GC.getNumResourceInfos();
+-	for(int iResourceLoop = 0; iResourceLoop < iNumResourceInfos; iResourceLoop++)
++	for(size_t i = 0; i < vReq.size(); ++i)
+ 	{
+-		eResource = (ResourceTypes) iResourceLoop;
+-
++		const ResourceTypes eResource = vReq[i];
+ 		int iAvailable = kPlayer.getNumResourceAvailable(eResource);
+-		if (kPlayer.isMinorCiv())
++		if(bIsMinor)
+ 		{
+ 			iAvailable += kPlayer.getResourceExport(eResource);
+ 		}
+@@ -12240,25 +12317,25 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
+ 		// Over resource limit?
+ 		if(iAvailable < 0)
+ 		{
+-			if(m_pUnitInfo->GetResourceQuantityRequirement(eResource) > 0)
+-			{
+-				int iUsed = kPlayer.getNumResourceUsed(eResource);
+-				int iMissing = iUsed - kPlayer.getNumResourceTotal(eResource);
++			int iUsed = kPlayer.getNumResourceUsed(eResource);
++			int iMissing = iUsed - kPlayer.getNumResourceTotal(eResource);
+ 
+-				CvAssertMsg(iUsed > 0, "Number of used resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
+-				if (iUsed <= 0)
+-					continue;
+-				CvAssertMsg(iMissing > 0, "Number of missing resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
+-				if (iMissing <= 0)
+-					continue;
++			CvAssertMsg(iUsed > 0, "Number of used resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
++			if(iUsed <= 0)
++				continue;
++			CvAssertMsg(iMissing > 0, "Number of missing resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
++			if(iMissing <= 0)
++				continue;
+ 
+-				double dDeficit = (double) iMissing / (double) iUsed;
+-				iPenalty += (int) floor((dDeficit) * GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY()); // round down (for larger negative penalty)
+-			}
++			double dDeficit = (double) iMissing / (double) iUsed;
++			iPenalty += (int) floor((dDeficit) * GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
+ 		}
+ 	}
+ 
+-	iPenalty = max(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
++	if(iPenalty != 0)
++	{
++		iPenalty = max(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
++	}
+ 	return iPenalty;
+ }
+ 
+@@ -12390,9 +12467,10 @@ int CvUnit::GetGenericMaxStrengthModifier(const CvUnit* pOtherUnit, const CvPlot
+ 		iModifier += iNearbyImprovementModifier;
+ 	}
+ 
+-	// Adjacent Friendly military Unit?
+-	if(IsFriendlyUnitAdjacent(/*bCombatUnit*/ true))
+-		iModifier += GetAdjacentModifier();
++	// Adjacent Friendly military Unit? (Zen5 Wave 21: check GetAdjacentModifier() != 0 BEFORE 6-plot scan - ~99% skip)
++	const int iAdjMod = GetAdjacentModifier();
++	if(iAdjMod != 0 && IsFriendlyUnitAdjacent(/*bCombatUnit*/ true))
++		iModifier += iAdjMod;
+ 
+ 	// Our empire fights well in Golden Ages?
+ 	if(kPlayer.isGoldenAge())
+@@ -16285,7 +16363,7 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
+ 					{
+ 						// Is this a valid Promotion for the UnitCombatType?
+ 						if(m_pUnitInfo->GetUnitCombatType() != NO_UNITCOMBAT &&
+-						        (::IsPromotionValidForUnitCombatType(ePromotion, getUnitType()) || ::IsPromotionValidForUnitCombatType(ePromotion, getUnitType())))
++						        ::IsPromotionValidForUnitCombatType(ePromotion, getUnitType()))
+ 						{
+ 							setHasPromotion(ePromotion, true);
+ 						}
+diff --git a/CvUnitMovement.cpp b/CvUnitMovement.cpp
+index 267f46f..5b1fad7 100644
+--- a/CvUnitMovement.cpp
++++ b/CvUnitMovement.cpp
+@@ -8,20 +8,18 @@
+ //	---------------------------------------------------------------------------
+ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot, int iBaseMoves, int& iRegularCost, int& iRouteCost, int& iRouteFlatCost)
+ {
+-	CvPlayerAI& kPlayer = GET_PLAYER(pUnit->getOwner());
++	const PlayerTypes eUnitOwner = pUnit->getOwner();
++	CvPlayerAI& kPlayer = GET_PLAYER(eUnitOwner);
+ 	CvPlayerTraits* pTraits = kPlayer.GetPlayerTraits();
+-	bool bFasterAlongRiver = pTraits->IsFasterAlongRiver();
+-	bool bFasterInHills = pTraits->IsFasterInHills();
+-	bool bIgnoreTerrainCost = pUnit->ignoreTerrainCost();
+-	//int iBaseMoves = pUnit->baseMoves(isWater()?DOMAIN_SEA:NO_DOMAIN);
+-	TeamTypes eUnitTeam = pUnit->getTeam();
+-	CvTeam& kUnitTeam = GET_TEAM(eUnitTeam);
+-	int iMoveDenominator = GC.getMOVE_DENOMINATOR();
+-	bool bRiverCrossing = pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot));
+-	FeatureTypes eFeature = pToPlot->getFeatureType();
+-	CvFeatureInfo* pFeatureInfo = (eFeature > NO_FEATURE) ? GC.getFeatureInfo(eFeature) : 0;
+-	TerrainTypes eTerrain = pToPlot->getTerrainType();
+-	CvTerrainInfo* pTerrainInfo = (eTerrain > NO_TERRAIN) ? GC.getTerrainInfo(eTerrain) : 0;
++	const bool bFasterAlongRiver = pTraits->IsFasterAlongRiver();
++	const bool bFasterInHills = pTraits->IsFasterInHills();
++	const bool bIgnoreTerrainCost = pUnit->ignoreTerrainCost();
++	const TeamTypes eUnitTeam = pUnit->getTeam();
++	const int iMoveDenominator = GC.getMOVE_DENOMINATOR();
++	const bool bRiverCrossing = (pFromPlot->getRiverCrossingCount() > 0)
++		? pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot)) : false;
++	const FeatureTypes eFeature = pToPlot->getFeatureType();
++	const TerrainTypes eTerrain = pToPlot->getTerrainType();
+ 
+ 	if(bIgnoreTerrainCost || (bFasterAlongRiver && pToPlot->isRiver()) || (bFasterInHills && pToPlot->isHills()))
+ 	{
+@@ -29,7 +27,16 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
+ 	}
+ 	else
+ 	{
+-		iRegularCost = ((eFeature == NO_FEATURE) ? (pTerrainInfo ? pTerrainInfo->getMovementCost() : 0) : (pFeatureInfo ? pFeatureInfo->getMovementCost() : 0));
++		if(eFeature == NO_FEATURE)
++		{
++			CvTerrainInfo* pTerrainInfo = (eTerrain > NO_TERRAIN) ? GC.getTerrainInfo(eTerrain) : 0;
++			iRegularCost = pTerrainInfo ? pTerrainInfo->getMovementCost() : 0;
++		}
++		else
++		{
++			CvFeatureInfo* pFeatureInfo = (eFeature > NO_FEATURE) ? GC.getFeatureInfo(eFeature) : 0;
++			iRegularCost = pFeatureInfo ? pFeatureInfo->getMovementCost() : 0;
++		}
+ 
+ 		// Hill cost, except for when a City is present here, then it just counts as flat land
+ 		if((PlotTypes)pToPlot->getPlotType() == PLOT_HILLS && !pToPlot->isCity())
+@@ -48,7 +55,6 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
+ 	{
+ 		iRegularCost = INT_MAX;
+ 	}
+-
+ 	else
+ 	{
+ 		if(!(bIgnoreTerrainCost || bFasterAlongRiver) && bRiverCrossing)
+@@ -62,7 +68,6 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
+ 		{
+ 			iRegularCost /= 2;
+ 		}
+-
+ 		else if((eFeature == NO_FEATURE) ? pUnit->isTerrainDoubleMove(eTerrain) : pUnit->isFeatureDoubleMove(eFeature))
+ 		{
+ 			iRegularCost /= 2;
+@@ -78,24 +83,27 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
+ 
+ 	iRegularCost = std::min(iRegularCost, (iBaseMoves * iMoveDenominator));
+ 
+-	if(pFromPlot->isValidRoute(pUnit) && pToPlot->isValidRoute(pUnit) && ((kUnitTeam.isBridgeBuilding() || !(pFromPlot->isRiverCrossing(directionXY(pFromPlot, pToPlot))))))
++	const RouteTypes eFromRoute = pFromPlot->getRouteType();
++	const RouteTypes eToRoute = pToPlot->getRouteType();
++	if(eFromRoute != NO_ROUTE && eToRoute != NO_ROUTE && pFromPlot->isValidRoute(pUnit) && pToPlot->isValidRoute(pUnit) && (!bRiverCrossing || GET_TEAM(eUnitTeam).isBridgeBuilding()))
+ 	{
+-		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(pFromPlot->getRouteType());
++		CvTeam& kUnitTeam = GET_TEAM(eUnitTeam);
++		CvRouteInfo* pFromRouteInfo = GC.getRouteInfo(eFromRoute);
+ 		CvAssert(pFromRouteInfo != NULL);
+ 
+ 		int iFromMovementCost = (pFromRouteInfo != NULL)? pFromRouteInfo->getMovementCost() : 0;
+ 		int iFromFlatMovementCost = (pFromRouteInfo != NULL)? pFromRouteInfo->getFlatMovementCost() : 0;
+ 
+-		CvRouteInfo* pRouteInfo = GC.getRouteInfo(pToPlot->getRouteType());
++		CvRouteInfo* pRouteInfo = (eToRoute == eFromRoute) ? pFromRouteInfo : GC.getRouteInfo(eToRoute);
+ 		CvAssert(pRouteInfo != NULL);
+ 
+ 		int iMovementCost = (pRouteInfo != NULL)? pRouteInfo->getMovementCost() : 0;
+ 		int iFlatMovementCost = (pRouteInfo != NULL)? pRouteInfo->getFlatMovementCost() : 0;
+ 
+-		iRouteCost = std::max(iFromMovementCost + kUnitTeam.getRouteChange(pFromPlot->getRouteType()), iMovementCost + kUnitTeam.getRouteChange(pToPlot->getRouteType()));
++		iRouteCost = std::max(iFromMovementCost + kUnitTeam.getRouteChange(eFromRoute), iMovementCost + kUnitTeam.getRouteChange(eToRoute));
+ 		iRouteFlatCost = std::max(iFromFlatMovementCost * iBaseMoves, iFlatMovementCost * iBaseMoves);
+ 	}
+-	else if(pUnit->getOwner() == pToPlot->getOwner() && (eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE) && pTraits->IsMoveFriendlyWoodsAsRoad())
++	else if((eFeature == FEATURE_FOREST || eFeature == FEATURE_JUNGLE) && eUnitOwner == pToPlot->getOwner() && pTraits->IsMoveFriendlyWoodsAsRoad())
+ 	{
+ 		CvRouteInfo* pRoadInfo = GC.getRouteInfo(ROUTE_ROAD);
+ 		iRouteCost = pRoadInfo->getMovementCost();
+@@ -107,23 +115,14 @@ void CvUnitMovement::GetCostsForMove(const CvUnit* pUnit, const CvPlot* pFromPlo
+ 		iRouteFlatCost = INT_MAX;
+ 	}
+ 
+-	TeamTypes eTeam = pToPlot->getTeam();
+-	if(eTeam != NO_TEAM)
++	const TeamTypes eTeam = pToPlot->getTeam();
++	if(eTeam != NO_TEAM && eTeam != eUnitTeam && !pToPlot->isWater() && pUnit->getDomainType() == DOMAIN_LAND)
+ 	{
+ 		CvTeam* pPlotTeam = &GET_TEAM(eTeam);
+-		CvPlayer* pPlotPlayer = &GET_PLAYER(pToPlot->getOwner());
+-
+ 		// Great Wall increases movement cost by 1
+-		if(pPlotTeam->isBorderObstacle() || pPlotPlayer->isBorderObstacle())
++		if((pPlotTeam->isBorderObstacle() || GET_PLAYER(pToPlot->getOwner()).isBorderObstacle()) && !pPlotTeam->IsAllowsOpenBordersToTeam(eUnitTeam))
+ 		{
+-			if(!pToPlot->isWater() && pUnit->getDomainType() == DOMAIN_LAND)
+-			{
+-				// Don't apply penalty to OUR team or teams we've given open borders to
+-				if(eUnitTeam != eTeam && !pPlotTeam->IsAllowsOpenBordersToTeam(eUnitTeam))
+-				{
+-					iRegularCost += iMoveDenominator;
+-				}
+-			}
++			iRegularCost += iMoveDenominator;
+ 		}
+ 	}
+ }
+@@ -148,7 +147,7 @@ int CvUnitMovement::MovementCost(const CvUnit* pUnit, const CvPlot* pFromPlot, c
+ 	{
+ 		return GC.getMOVE_DENOMINATOR();
+ 	}
+-	else if(IsSlowedByZOC(pUnit, pFromPlot, pToPlot))
++	else if(!pUnit->IsIgnoreZOC() && IsSlowedByZOC_NoCostsCheck(pUnit, pFromPlot, pToPlot))
+ 	{
+ 		if (iMovesRemaining > 0)
+ 			return iMovesRemaining;
+@@ -190,7 +189,7 @@ int CvUnitMovement::MovementCostNoZOC(const CvUnit* pUnit, const CvPlot* pFromPl
+ //	---------------------------------------------------------------------------
+ bool CvUnitMovement::ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
+ {
+-	if(!pToPlot->isRevealed(pUnit->getTeam()) && pUnit->isHuman())
++	if(pUnit->isHuman() && !pToPlot->isRevealed(pUnit->getTeam()))
+ 	{
+ 		return true;
+ 	}
+@@ -282,6 +281,99 @@ bool CvUnitMovement::CostsOnlyOne(const CvUnit* pUnit, const CvPlot* pFromPlot,
+ 	return false;
+ }
+ 
++//	--------------------------------------------------------------------------------
++// Does the given plot next to the origin plot exert a zone of control on the move?
++// pAdjPlot must be adjacent to both the origin and the destination plot of the move.
++static inline bool CheckAdjPlotZOC(const CvUnit* pUnit, const CvPlot* pAdjPlot, const CvPlot* pToPlot,
++	PlayerTypes eUnitOwner, TeamTypes eUnitTeam, DomainTypes eUnitDomain, const CvTeam& kUnitTeam, int& iVisEnemyCache)
++{
++	// check city zone of control
++	if(pAdjPlot->isEnemyCity(*pUnit))
++	{
++		return true;
++	}
++
++	const IDInfo* pAdjUnitNode = pAdjPlot->headUnitNode();
++	// Loop through all units to see if there's an enemy unit here
++	while(pAdjUnitNode != NULL)
++	{
++		const PlayerTypes eNodeOwner = pAdjUnitNode->eOwner;
++		const int iNodeID = pAdjUnitNode->iID;
++		pAdjUnitNode = pAdjPlot->nextUnitNode(pAdjUnitNode);
++
++		if(eNodeOwner < 0 || eNodeOwner >= MAX_PLAYERS)
++		{
++			continue;
++		}
++
++		// Our own units are never at war with us (barbarians are always considered hostile, even to each other)
++		if(eNodeOwner == eUnitOwner && eUnitOwner != BARBARIAN_PLAYER)
++		{
++			continue;
++		}
++
++		CvPlayer& kNodePlayer = GET_PLAYER(eNodeOwner);
++		const TeamTypes eLoopTeam = kNodePlayer.getTeam();
++
++		// At war with this unit's team?
++		if(eLoopTeam != BARBARIAN_TEAM && !kUnitTeam.isAtWar(eLoopTeam))
++		{
++			continue;
++		}
++
++		CvUnit* pLoopUnit = kNodePlayer.getUnit(iNodeID);
++		if(!pLoopUnit) continue;
++
++		if(pLoopUnit->isInvisible(eUnitTeam, false)) continue;
++
++		// Combat unit?
++		if(!pLoopUnit->IsCombatUnit())
++		{
++			continue;
++		}
++
++		// Same Domain?
++		const DomainTypes eLoopDomain = pLoopUnit->getDomainType();
++		if(eLoopDomain != eUnitDomain)
++		{
++			// this is valid
++			if(eLoopDomain == DOMAIN_SEA && eUnitDomain)
++			{
++				// continue on
++			}
++#if defined(MOD_BUGFIX_HOVERING_PATHFINDER)
++			// hovering units always exert a ZOC
++			else if (pLoopUnit->IsHoveringUnit()) {
++				// continue on
++			}
++#endif
++			else
++			{
++				continue;
++			}
++		}
++
++		// Embarked?
++		if(eUnitDomain == DOMAIN_LAND && pLoopUnit->isEmbarked())
++		{
++			continue;
++		}
++
++		// Don't check Enemy Unit's plot (only needed once the first candidate is found)
++		if(iVisEnemyCache < 0)
++		{
++			iVisEnemyCache = pToPlot->isVisibleEnemyUnit(pUnit) ? 1 : 0;
++		}
++
++		if(iVisEnemyCache == 0)
++		{
++			return true;
++		}
++	}
++
++	return false;
++}
++
+ //	--------------------------------------------------------------------------------
+ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
+ {
+@@ -290,123 +382,60 @@ bool CvUnitMovement::IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot,
+ 		return false;
+ 	}
+ 
++	return IsSlowedByZOC_NoCostsCheck(pUnit, pFromPlot, pToPlot);
++}
++
++//	--------------------------------------------------------------------------------
++// Same as IsSlowedByZOC() but the caller has already established that the unit does not ignore ZOC and that the move does not cost only one move
++bool CvUnitMovement::IsSlowedByZOC_NoCostsCheck(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot)
++{
+ 	// Zone of Control
+ 	if(GC.getZONE_OF_CONTROL_ENABLED() > 0)
+ 	{
+-		IDInfo* pAdjUnitNode;
+-		CvUnit* pLoopUnit;
+-
+-		int iFromPlotX = pFromPlot->getX();
+-		int iFromPlotY = pFromPlot->getY();
+-		int iToPlotX = pToPlot->getX();
+-		int iToPlotY = pToPlot->getY();
+-		TeamTypes unit_team_type     = pUnit->getTeam();
+-		DomainTypes unit_domain_type = pUnit->getDomainType();
+-		bool bIsVisibleEnemyUnit     = pToPlot->isVisibleEnemyUnit(pUnit);
+-		CvTeam& kUnitTeam = GET_TEAM(unit_team_type);
++		const int iFromPlotX = pFromPlot->getX();
++		const int iFromPlotY = pFromPlot->getY();
++		const int iToPlotX = pToPlot->getX();
++		const int iToPlotY = pToPlot->getY();
++		const PlayerTypes eUnitOwner = pUnit->getOwner();
++		const TeamTypes eUnitTeam = pUnit->getTeam();
++		const DomainTypes eUnitDomain = pUnit->getDomainType();
++		const CvTeam& kUnitTeam = GET_TEAM(eUnitTeam);
++		int iVisEnemyCache = -1;
++
++		// Only plots that are adjacent to the origin AND adjacent to the destination can exert a zone of control on this move
++		const int iDist = plotDistance(iFromPlotX, iFromPlotY, iToPlotX, iToPlotY);
++		if(iDist > 2)
++		{
++			return false;
++		}
+ 
+-		for(int iDirection0 = 0; iDirection0 < NUM_DIRECTION_TYPES; iDirection0++)
++		if(iDist == 1)
+ 		{
+-			CvPlot* pAdjPlot = plotDirection(iFromPlotX, iFromPlotY, ((DirectionTypes)iDirection0));
+-			if(NULL != pAdjPlot)
++			// Adjacent hexes share exactly two neighbours: the ones next to the move direction on either side
++			const DirectionTypes eMoveDir = directionXY(pFromPlot, pToPlot);
++			if(eMoveDir != NO_DIRECTION)
+ 			{
+-				// check city zone of control
+-				if(pAdjPlot->isEnemyCity(*pUnit))
++				for(int i = 0; i < 2; ++i)
+ 				{
+-					// Loop through plots adjacent to the enemy city and see if it's the same as our unit's Destination Plot
+-					for(int iDirection = 0; iDirection < NUM_DIRECTION_TYPES; iDirection++)
++					const DirectionTypes eSharedDir = (DirectionTypes)((eMoveDir + (i == 0 ? 1 : NUM_DIRECTION_TYPES - 1)) % NUM_DIRECTION_TYPES);
++					CvPlot* pAdjPlot = plotDirection(iFromPlotX, iFromPlotY, eSharedDir);
++					if(pAdjPlot != NULL && CheckAdjPlotZOC(pUnit, pAdjPlot, pToPlot, eUnitOwner, eUnitTeam, eUnitDomain, kUnitTeam, iVisEnemyCache))
+ 					{
+-						CvPlot* pEnemyAdjPlot = plotDirection(pAdjPlot->getX(), pAdjPlot->getY(), ((DirectionTypes)iDirection));
+-						if(NULL != pEnemyAdjPlot)
+-						{
+-							// Destination adjacent to enemy city?
+-							if(pEnemyAdjPlot->getX() == iToPlotX && pEnemyAdjPlot->getY() == iToPlotY)
+-							{
+-								return true;
+-							}
+-						}
++						return true;
+ 					}
+ 				}
++				return false;
++			}
++		}
+ 
+-				pAdjUnitNode = pAdjPlot->headUnitNode();
+-				// Loop through all units to see if there's an enemy unit here
+-				while(pAdjUnitNode != NULL)
++		for(int iDirection0 = 0; iDirection0 < NUM_DIRECTION_TYPES; iDirection0++)
++		{
++			CvPlot* pAdjPlot = plotDirection(iFromPlotX, iFromPlotY, ((DirectionTypes)iDirection0));
++			if(pAdjPlot != NULL && plotDistance(pAdjPlot->getX(), pAdjPlot->getY(), iToPlotX, iToPlotY) == 1)
++			{
++				if(CheckAdjPlotZOC(pUnit, pAdjPlot, pToPlot, eUnitOwner, eUnitTeam, eUnitDomain, kUnitTeam, iVisEnemyCache))
+ 				{
+-					if((pAdjUnitNode->eOwner >= 0) && pAdjUnitNode->eOwner < MAX_PLAYERS)
+-					{
+-						pLoopUnit = (GET_PLAYER(pAdjUnitNode->eOwner).getUnit(pAdjUnitNode->iID));
+-					}
+-					else
+-					{
+-						pLoopUnit = NULL;
+-					}
+-
+-					pAdjUnitNode = pAdjPlot->nextUnitNode(pAdjUnitNode);
+-
+-					if(!pLoopUnit) continue;
+-
+-					TeamTypes unit_loop_team_type = pLoopUnit->getTeam();
+-
+-					if(pLoopUnit->isInvisible(unit_team_type,false)) continue;
+-
+-					// Combat unit?
+-					if(!pLoopUnit->IsCombatUnit())
+-					{
+-						continue;
+-					}
+-
+-					// At war with this unit's team?
+-					if(unit_loop_team_type == BARBARIAN_TEAM || kUnitTeam.isAtWar(unit_loop_team_type))
+-					{
+-
+-						// Same Domain?
+-
+-						DomainTypes loop_unit_domain_type = pLoopUnit->getDomainType();
+-						if(loop_unit_domain_type != unit_domain_type)
+-						{
+-							// this is valid
+-							if(loop_unit_domain_type == DOMAIN_SEA && unit_domain_type)
+-							{
+-								// continue on
+-							}
+-#if defined(MOD_BUGFIX_HOVERING_PATHFINDER)
+-							// hovering units always exert a ZOC
+-							else if (pLoopUnit->IsHoveringUnit()) {
+-								// continue on
+-							}
+-#endif
+-							else
+-							{
+-								continue;
+-							}
+-						}
+-
+-						// Embarked?
+-						if(unit_domain_type == DOMAIN_LAND && pLoopUnit->isEmbarked())
+-						{
+-							continue;
+-						}
+-
+-						// Loop through plots adjacent to the enemy unit and see if it's the same as our unit's Destination Plot
+-						for(int iDirection2 = 0; iDirection2 < NUM_DIRECTION_TYPES; iDirection2++)
+-						{
+-							CvPlot* pEnemyAdjPlot = plotDirection(pAdjPlot->getX(), pAdjPlot->getY(), ((DirectionTypes)iDirection2));
+-							if(!pEnemyAdjPlot)
+-							{
+-								continue;
+-							}
+-
+-							// Don't check Enemy Unit's plot
+-							if(!bIsVisibleEnemyUnit)
+-							{
+-								// Destination adjacent to enemy unit?
+-								if(pEnemyAdjPlot->getX() == iToPlotX && pEnemyAdjPlot->getY() == iToPlotY)
+-								{
+-									return true;
+-								}
+-							}
+-						}
+-					}
++					return true;
+ 				}
+ 			}
+ 		}
+diff --git a/CvUnitMovement.h b/CvUnitMovement.h
+index 08086e8..48a799a 100644
+--- a/CvUnitMovement.h
++++ b/CvUnitMovement.h
+@@ -16,6 +16,7 @@ public:
+ 	static bool ConsumesAllMoves(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
+ 	static bool CostsOnlyOne(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
+ 	static bool IsSlowedByZOC(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
++	static bool IsSlowedByZOC_NoCostsCheck(const CvUnit* pUnit, const CvPlot* pFromPlot, const CvPlot* pToPlot);
+ 
+ };
+ 

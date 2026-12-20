@@ -1,0 +1,557 @@
+diff --git a/CvAStar.cpp b/CvAStar.cpp
+index ac9f2e9..b544c31 100644
+--- a/CvAStar.cpp
++++ b/CvAStar.cpp
+@@ -1327,6 +1327,62 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
+ 	// Get a reference to the parent node cache data
+ 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
+ 
++	// Validity checks that do not depend on the path walked so far (land->water embark rule, foreign-occupied civilian tile)
++	// are done BEFORE walking the whole parent chain, so doomed nodes are rejected cheaply.
++	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
++	if (unit_domain_type == DOMAIN_LAND)
++	{
++#if defined(MOD_PATHFINDER_TERRAFIRMA)
++		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
++		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
++		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
++#else
++		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
++#endif
++		{
++#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
++			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
++#else
++			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
++#endif
++			{
++				return FALSE;
++			}
++		}
++	}
++
++#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	{
++#endif
++		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
++		{
++			const PlayerTypes eUnitPlayer = unit_owner;
++			const int iUnitCount = pToPlot->getNumUnits();
++			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
++			{
++				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
++				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
++				{
++#if defined(MOD_BUGFIX_RADARING)
++					if (MOD_BUGFIX_RADARING)
++					{
++						// Only if the player can see what's in the plot
++						if (pToPlot->isVisible(eUnitTeam))
++						{
++							return FALSE;
++						}
++					}
++					else
++#endif
++						return FALSE; // Plot occupied by another player
++				}
++			}
++		}
++#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	}
++#endif
++
+ 	// Loop through the current path until we find the path origin.
+ 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
+ 	// Please note that this can be an expensive loop as the path gets longer and longer, do as little work as possible in validating each node.
+@@ -1422,60 +1478,6 @@ int PathValid(CvAStarNode *parent, CvAStarNode *node, int data, const void *poin
+ 		}
+ 	}
+ 
+-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+-	if (unit_domain_type == DOMAIN_LAND)
+-	{
+-#if defined(MOD_PATHFINDER_TERRAFIRMA)
+-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+-#else
+-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+-#endif
+-		{
+-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+-#else
+-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+-#endif
+-			{
+-				return FALSE;
+-			}
+-		}
+-	}
+-
+-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	{
+-#endif
+-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+-		{
+-			const PlayerTypes eUnitPlayer = unit_owner;
+-			const int iUnitCount = pToPlot->getNumUnits();
+-			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+-			{
+-				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+-				{
+-#if defined(MOD_BUGFIX_RADARING)
+-					if (MOD_BUGFIX_RADARING)
+-					{
+-						// Only if the player can see what's in the plot
+-						if (pToPlot->isVisible(eUnitTeam))
+-						{
+-							return FALSE;
+-						}
+-					}
+-					else
+-#endif
+-						return FALSE; // Plot occupied by another player
+-				}
+-			}
+-		}
+-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	}
+-#endif
+-
+ 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
+ 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step
+ 	//          but does not catch when the path is only one step.
+@@ -3509,6 +3511,51 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
+ 	// Get a reference to the parent node cache data
+ 	CvPathNodeCacheData &kFromNodeCacheData = parent->m_kCostCacheData;
+ 
++	// Validity checks that do not depend on the path walked so far (land->water embark rule, foreign-occupied civilian tile)
++	// are done BEFORE walking the whole parent chain, so doomed nodes are rejected cheaply.
++	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
++	if (unit_domain_type == DOMAIN_LAND)
++	{
++#if defined(MOD_PATHFINDER_TERRAFIRMA)
++		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
++		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
++		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
++#else
++		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
++#endif
++		{
++#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
++			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
++#else
++			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
++#endif
++			{
++				return FALSE;
++			}
++		}
++	}
++
++#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	{
++#endif
++		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
++		{
++			const PlayerTypes eUnitPlayer = unit_owner;
++			const int iUnitCount = pToPlot->getNumUnits();
++			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
++			{
++				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
++				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
++				{
++					return FALSE; // Plot occupied by another player
++				}
++			}
++		}
++#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
++	}
++#endif
++
+ 	// Loop through the current path until we find the path origin.
+ 	// This validates the path with the inclusion of the new path node.  We must do this because of the rules of where a unit can finish a turn.
+ 	// Please note that this can be an expensive loop as the path gets longer and longer, do as little work as possible in validating each node.
+@@ -3605,49 +3652,6 @@ int TacticalAnalysisMapPathValid(CvAStarNode *parent, CvAStarNode *node, int dat
+ 		}
+ 	}
+ 
+-	// slewis - moved this up so units can't move directly into the water. Not 100% sure this is the right solution.
+-	if (unit_domain_type == DOMAIN_LAND)
+-	{
+-#if defined(MOD_PATHFINDER_TERRAFIRMA)
+-		bool bFromTerraFirma = kFromNodeCacheData.bIsTerraFirma;
+-		bool bToWater = !kToNodeCacheData.bIsTerraFirma;
+-		if (bFromTerraFirma && bToWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+-#else
+-		if (!kFromNodeCacheData.bIsWater && kToNodeCacheData.bIsWater && kToNodeCacheData.bIsRevealedToTeam && !pUnit->canEmbarkOnto(*pFromPlot, *pToPlot, true))
+-#endif
+-		{
+-#if defined(MOD_PATHFINDER_DEEP_WATER_EMBARKATION)
+-			if (!pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+-#else
+-			if (!pUnit->IsHoveringUnit() && !pUnit->canMoveAllTerrain() && !pToPlot->IsAllowsWalkWater())
+-#endif
+-			{
+-				return FALSE;
+-			}
+-		}
+-	}
+-
+-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	if (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	{
+-#endif
+-		if (!bUnitIsCombat && unit_domain_type != DOMAIN_AIR)
+-		{
+-			const PlayerTypes eUnitPlayer = unit_owner;
+-			const int iUnitCount = pToPlot->getNumUnits();
+-			for (int iUnit = 0; iUnit < iUnitCount; ++iUnit)
+-			{
+-				const CvUnit *pToPlotUnit = pToPlot->getUnitByIndex(iUnit);
+-				if (pToPlotUnit != NULL && pToPlotUnit->getOwner() != eUnitPlayer)
+-				{
+-					return FALSE; // Plot occupied by another player
+-				}
+-			}
+-		}
+-#if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
+-	}
+-#endif
+-
+ 	// slewis - Added to catch when the unit is adjacent to an enemy unit while it is stacked with a friendly unit.
+ 	//          The logic above (with bPreviousNodeHostile) catches this problem with a path that's longer than one step
+ 	//          but does not catch when the path is only one step.
+diff --git a/CvHomelandAI.cpp b/CvHomelandAI.cpp
+index a303732..3b11425 100644
+--- a/CvHomelandAI.cpp
++++ b/CvHomelandAI.cpp
+@@ -5970,9 +5970,13 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
+ 	UnitHandle pLoopUnit;
+ 	MoveUnitsArray::iterator it;
+ 
+-	// Get the raw distance for all units
+-	int iTargetX = pTarget->getX();
+-	int iTargetY = pTarget->getY();
++	// Get the raw distance for all units (hoist target properties & pre-reject unreachable landmasses)
++	const int iTargetX = pTarget->getX();
++	const int iTargetY = pTarget->getY();
++	const bool bTargetWater = pTarget->isWater();
++	const int iTargetArea = pTarget->getArea();
++	bool bAnyNormal = false;
++	bool bAnyHigh = false;
+ 	
+ 	// Normal priority units
+ 	for(it = m_CurrentMoveUnits.begin(); it != m_CurrentMoveUnits.end(); ++it)
+@@ -5980,15 +5984,17 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
+ 		pLoopUnit = m_pPlayer->getUnit(it->GetID());
+ 		if(pLoopUnit)
+ 		{
+-			// Make sure domain matches
+-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
+-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
++			const DomainTypes eDom = pLoopUnit->getDomainType();
++			if((eDom == DOMAIN_SEA && !bTargetWater) || (eDom == DOMAIN_LAND && bTargetWater))
++			{
++				it->SetMovesToTarget(MAX_INT);
++				continue;
++			}
++			if(eDom == DOMAIN_LAND && pLoopUnit->getArea() != iTargetArea && pLoopUnit->IsAreaBoundLandUnit())
+ 			{
+ 				it->SetMovesToTarget(MAX_INT);
+ 				continue;
+ 			}
+-
+-			// Make sure we can move into the destination.  The path finder will do a similar check near the beginning, but it is best to get this out of the way before then
+ 			if(!pLoopUnit->canMoveInto(*pTarget, CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
+ 			{
+ 				it->SetMovesToTarget(MAX_INT);
+@@ -5997,6 +6003,7 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
+ 
+ 			int iPlotDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), iTargetX, iTargetY);
+ 			it->SetMovesToTarget(iPlotDistance);
++			bAnyNormal = true;
+ 		}
+ 	}
+ 
+@@ -6006,15 +6013,17 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
+ 		pLoopUnit = m_pPlayer->getUnit(it->GetID());
+ 		if(pLoopUnit)
+ 		{
+-			// Make sure domain matches
+-			if(pLoopUnit->getDomainType() == DOMAIN_SEA && !pTarget->isWater() ||
+-				pLoopUnit->getDomainType() == DOMAIN_LAND && pTarget->isWater())
++			const DomainTypes eDom = pLoopUnit->getDomainType();
++			if((eDom == DOMAIN_SEA && !bTargetWater) || (eDom == DOMAIN_LAND && bTargetWater))
++			{
++				it->SetMovesToTarget(MAX_INT);
++				continue;
++			}
++			if(eDom == DOMAIN_LAND && pLoopUnit->getArea() != iTargetArea && pLoopUnit->IsAreaBoundLandUnit())
+ 			{
+ 				it->SetMovesToTarget(MAX_INT);
+ 				continue;
+ 			}
+-
+-			// Make sure we can move into the destination.  The path finder will do a similar check near the beginning, but it is best to get this out of the way before then
+ 			if(!pLoopUnit->canMoveInto(*pTarget, CvUnit::MOVEFLAG_DESTINATION | CvUnit::MOVEFLAG_PRETEND_CORRECT_EMBARK_STATE))
+ 			{
+ 				it->SetMovesToTarget(MAX_INT);
+@@ -6023,16 +6032,30 @@ bool CvHomelandAI::GetBestUnitToReachTarget(CvPlot* pTarget, int iMaxTurns)
+ 
+ 			int iPlotDistance = plotDistance(pLoopUnit->getX(), pLoopUnit->getY(), iTargetX, iTargetY);
+ 			it->SetMovesToTarget(iPlotDistance);
++			bAnyHigh = true;
+ 		}
+ 	}
+ 
+-	// Sort by raw distance
+-	std::stable_sort(m_CurrentMoveUnits.begin(), m_CurrentMoveUnits.end());
+-	std::stable_sort(m_CurrentMoveHighPriorityUnits.begin(), m_CurrentMoveHighPriorityUnits.end());
+-
+-	// Find the one with the best true moves distance
+-	GetClosestUnitByTurnsToTarget(m_CurrentMoveUnits, pTarget, iMaxTurns, &m_CurrentBestMoveUnit, &m_iCurrentBestMoveUnitTurns);
+-	GetClosestUnitByTurnsToTarget(m_CurrentMoveHighPriorityUnits, pTarget, iMaxTurns, &m_CurrentBestMoveHighPriorityUnit, &m_iCurrentBestMoveHighPriorityUnitTurns);
++	if(bAnyNormal)
++	{
++		if(m_CurrentMoveUnits.size() > 1) std::stable_sort(m_CurrentMoveUnits.begin(), m_CurrentMoveUnits.end());
++		GetClosestUnitByTurnsToTarget(m_CurrentMoveUnits, pTarget, iMaxTurns, &m_CurrentBestMoveUnit, &m_iCurrentBestMoveUnitTurns);
++	}
++	else
++	{
++		m_CurrentBestMoveUnit = NULL;
++		m_iCurrentBestMoveUnitTurns = MAX_INT;
++	}
++	if(bAnyHigh)
++	{
++		if(m_CurrentMoveHighPriorityUnits.size() > 1) std::stable_sort(m_CurrentMoveHighPriorityUnits.begin(), m_CurrentMoveHighPriorityUnits.end());
++		GetClosestUnitByTurnsToTarget(m_CurrentMoveHighPriorityUnits, pTarget, iMaxTurns, &m_CurrentBestMoveHighPriorityUnit, &m_iCurrentBestMoveHighPriorityUnitTurns);
++	}
++	else
++	{
++		m_CurrentBestMoveHighPriorityUnit = NULL;
++		m_iCurrentBestMoveHighPriorityUnitTurns = MAX_INT;
++	}
+ 
+ 	return m_CurrentBestMoveHighPriorityUnit != NULL || m_CurrentBestMoveUnit != NULL;
+ }
+diff --git a/CvReligionClasses.cpp b/CvReligionClasses.cpp
+index bdf52e4..c6fc62a 100644
+--- a/CvReligionClasses.cpp
++++ b/CvReligionClasses.cpp
+@@ -5423,15 +5423,25 @@ CvPlot* CvReligionAI::ChooseMissionaryTargetPlot(UnitHandle pUnit, int* piTurns)
+ #pragma warning ( pop )
+ 
+ 	// Find adjacent plot with no units (that aren't our own)
++	// Hoist invariants and skip A* on plots the unit can never reach (other landmass / water) when it is bound to its area
++	const int iCityX = pCity->getX();
++	const int iCityY = pCity->getY();
++	const PlayerTypes eMyPlayer = m_pPlayer->GetID();
++	const bool bAreaBound = pUnit->IsAreaBoundLandUnit();
++	const int iUnitArea = pUnit->getArea();
+ 	CvPlot* pLoopPlot;
+ 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+ 	{
+-		pLoopPlot = plotDirection(pCity->getX(), pCity->getY(), ((DirectionTypes)iI));
++		pLoopPlot = plotDirection(iCityX, iCityY, ((DirectionTypes)iI));
+ 
+ 		if(pLoopPlot != NULL)
+ 		{
++			if(bAreaBound && (pLoopPlot->isWater() || pLoopPlot->getArea() != iUnitArea))
++			{
++				continue;
++			}
+ 			CvUnit* pFirstUnit = pLoopPlot->getUnitByIndex(0);
+-			if(pFirstUnit && pFirstUnit->getOwner() != m_pPlayer->GetID())
++			if(pFirstUnit && pFirstUnit->getOwner() != eMyPlayer)
+ 			{
+ 				continue;
+ 			}
+@@ -5732,15 +5742,25 @@ CvPlot* CvReligionAI::ChooseProphetTargetPlot(UnitHandle pUnit, int* piTurns)
+ #pragma warning ( pop )
+ 
+ 	// Find adjacent plot with no units (that aren't our own)
++	// Hoist invariants and skip A* on plots the unit can never reach (other landmass / water) when it is bound to its area
++	const int iCityX = pCity->getX();
++	const int iCityY = pCity->getY();
++	const PlayerTypes eMyPlayer = m_pPlayer->GetID();
++	const bool bAreaBound = pUnit->IsAreaBoundLandUnit();
++	const int iUnitArea = pUnit->getArea();
+ 	CvPlot* pLoopPlot;
+ 	for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
+ 	{
+-		pLoopPlot = plotDirection(pCity->getX(), pCity->getY(), ((DirectionTypes)iI));
++		pLoopPlot = plotDirection(iCityX, iCityY, ((DirectionTypes)iI));
+ 
+ 		if(pLoopPlot != NULL)
+ 		{
++			if(bAreaBound && (pLoopPlot->isWater() || pLoopPlot->getArea() != iUnitArea))
++			{
++				continue;
++			}
+ 			CvUnit* pFirstUnit = pLoopPlot->getUnitByIndex(0);
+-			if(pFirstUnit && pFirstUnit->getOwner() != m_pPlayer->GetID())
++			if(pFirstUnit && pFirstUnit->getOwner() != eMyPlayer)
+ 			{
+ 				continue;
+ 			}
+diff --git a/CvTacticalAI.cpp b/CvTacticalAI.cpp
+index a914f67..35d72aa 100644
+--- a/CvTacticalAI.cpp
++++ b/CvTacticalAI.cpp
+@@ -9451,6 +9451,11 @@ bool CvTacticalAI::FindClosestOperationUnit(CvPlot* pTarget, bool bSafeForRanged
+ 				bValidUnit = false;
+ 			}
+ 
++			// Pre-reject: a land unit that can never leave its landmass cannot reach a target on another one
++			if(bValidUnit && !pTarget->isWater() && pLoopUnit->getArea() != pTarget->getArea() && pLoopUnit->IsAreaBoundLandUnit())
++			{
++				bValidUnit = false;
++			}
+ 			if(bValidUnit)
+ 			{
+ 				int iTurns = TurnsToReachTarget(pLoopUnit, pTarget, false /*bReusePaths*/, false /*bIgnoreUnits*/);
+diff --git a/CvTradeClasses.cpp b/CvTradeClasses.cpp
+index b28cc88..6a28c26 100644
+--- a/CvTradeClasses.cpp
++++ b/CvTradeClasses.cpp
+@@ -495,10 +495,21 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
+ 	int iDestX = pDestCity->getX();
+ 	int iDestY = pDestCity->getY();
+ 
++	// Exact lower-bound pre-reject before running trade A*:
++	// every step costs at least 100 on water (TradeRouteWaterPathCost) and at least 50 on land (TradeRouteLandPathCost),
++	// so a route whose straight-line distance already exceeds the range can never pass the range test below.
++	const int iRange = GET_PLAYER(eOriginPlayer).GetTrade()->GetTradeRouteRange(eDomain, pOriginCity) * 100 + 99; // adding 99 so that any movement penalties are ignored
++	const int iDirectDist = plotDistance(iOriginX, iOriginY, iDestX, iDestY);
++
+ 	bool bSuccess = false;
+ 	CvAStarNode* pPathfinderNode = NULL;
+ 	if (eDomain == DOMAIN_SEA)
+ 	{
++		if (iDirectDist * 100 > iRange)
++		{
++			return false;
++		}
++
+ 		if (pOriginCity->isCoastal(0) && pDestCity->isCoastal(0))	// Both must be on the coast (a lake is ok)  A better check would be to see if they are adjacent to the same water body.
+ 		{
+ 			bSuccess = GC.GetInternationalTradeRouteWaterFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false);
+@@ -507,6 +518,11 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
+ 	}
+ 	else if (eDomain == DOMAIN_LAND)
+ 	{
++		if (iDirectDist * 50 > iRange)
++		{
++			return false;
++		}
++
+ 		bSuccess = GC.GetInternationalTradeRouteLandFinder().GeneratePath(iOriginX, iOriginY, iDestX, iDestY, eOriginPlayer, false);
+ 		pPathfinderNode = GC.GetInternationalTradeRouteLandFinder().GetLastNode();
+ 	}
+@@ -524,7 +540,6 @@ bool CvGameTrade::IsValidTradeRoutePath (CvCity* pOriginCity, CvCity* pDestCity,
+ 
+ 	// beyond the origin player's trade range
+ 	int iPathDistance = pPathfinderNode->m_iTotalCost;
+-	int iRange = GET_PLAYER(eOriginPlayer).GetTrade()->GetTradeRouteRange(eDomain, pOriginCity) * 100 + 99; // adding 99 so that any movement penalties are ignored
+ 	if (iPathDistance > iRange)
+ 	{
+ 		return false;
+@@ -4435,6 +4450,11 @@ void CvTradeAI::GetAvailableTR(TradeConnectionList& aTradeConnectionList)
+ 	CvCity* pOriginCity = NULL;
+ 	for (pOriginCity = m_pPlayer->firstCity(&iOriginCityLoop); pOriginCity != NULL; pOriginCity = m_pPlayer->nextCity(&iOriginCityLoop))
+ 	{
++		// Hoisted once per origin city: exact trade route range costs (same formula as CvGameTrade::IsValidTradeRoutePath)
++		const bool bOriginCoastal = pOriginCity->isCoastal(0);
++		const int iLandRangeCost = pPlayerTrade->GetTradeRouteRange(DOMAIN_LAND, pOriginCity) * 100 + 99;
++		const int iSeaRangeCost = bOriginCoastal ? (pPlayerTrade->GetTradeRouteRange(DOMAIN_SEA, pOriginCity) * 100 + 99) : -1;
++
+ 		PlayerTypes eOtherPlayer = NO_PLAYER;
+ 		for (uint ui = 0; ui < MAX_CIV_PLAYERS; ui++)
+ 		{
+@@ -4460,6 +4480,8 @@ void CvTradeAI::GetAvailableTR(TradeConnectionList& aTradeConnectionList)
+ 					continue;
+ 				}
+ 
++				const int iDirectDist = plotDistance(pOriginCity->getX(), pOriginCity->getY(), pDestCity->getX(), pDestCity->getY());
++
+ 				DomainTypes eDomain = NO_DOMAIN;
+ 				for (eDomain = (DomainTypes)0; eDomain < NUM_DOMAIN_TYPES; eDomain = (DomainTypes)(eDomain + 1))
+ 				{
+@@ -4469,6 +4491,21 @@ void CvTradeAI::GetAvailableTR(TradeConnectionList& aTradeConnectionList)
+ 						continue;
+ 					}
+ 
++					// Skip domains where IsValidTradeRoutePath() is guaranteed to fail (no A* needed):
++					// sea needs two coastal cities and a straight-line distance within range (>= 100 per step),
++					// land needs a straight-line distance within range (>= 50 per step)
++					if (eDomain == DOMAIN_SEA)
++					{
++						if (!bOriginCoastal || !pDestCity->isCoastal(0) || iDirectDist * 100 > iSeaRangeCost)
++						{
++							continue;
++						}
++					}
++					else if (iDirectDist * 50 > iLandRangeCost)
++					{
++						continue;
++					}
++
+ 					bool bCheckPath = true;
+ 					TradeConnectionType eConnection = NUM_TRADE_CONNECTION_TYPES;
+ 					for (uint uiConnectionTypes = 0; uiConnectionTypes < NUM_TRADE_CONNECTION_TYPES; uiConnectionTypes++)
+diff --git a/CvUnit.cpp b/CvUnit.cpp
+index 37695a7..7a15f61 100644
+--- a/CvUnit.cpp
++++ b/CvUnit.cpp
+@@ -5199,6 +5199,32 @@ bool CvUnit::CanEverEmbark() const
+ 	}
+ }
+ 
++//	--------------------------------------------------------------------------------
++/// True if this is a land unit that can never leave the landmass (area) it is standing on:
++/// it cannot embark, hover, cross all terrain, and no improvement in the game lets units walk on water.
++/// Used to skip pathfinder calls whose result is guaranteed to be "unreachable".
++bool CvUnit::IsAreaBoundLandUnit() const
++{
++	VALIDATE_OBJECT
++
++	if(getDomainType() != DOMAIN_LAND || CanEverEmbark() || IsHoveringUnit() || canMoveAllTerrain())
++	{
++		return false;
++	}
++
++	const int iNumImprovements = GC.getNumImprovementInfos();
++	for(int iI = 0; iI < iNumImprovements; iI++)
++	{
++		CvImprovementEntry* pkImprovementInfo = GC.getImprovementInfo((ImprovementTypes)iI);
++		if(pkImprovementInfo && pkImprovementInfo->IsAllowsWalkWater())
++		{
++			return false;
++		}
++	}
++
++	return true;
++}
++
+ //	--------------------------------------------------------------------------------
+ void CvUnit::embark(CvPlot* pPlot)
+ {
+diff --git a/CvUnit.h b/CvUnit.h
+index fc78a29..093cd94 100644
+--- a/CvUnit.h
++++ b/CvUnit.h
+@@ -259,6 +259,7 @@ public:
+ 	bool canDisembarkOnto(const CvPlot& pOriginPlot, const CvPlot& pTargetPlot, bool bOverrideEmbarkedCheck = false, bool bIsDestination = false) const;
+ 	bool canDisembarkOnto(const CvPlot& pTargetPlot, bool bIsDestination = false) const;
+ 	bool CanEverEmbark() const;  // can this unit ever change into an embarked unit
++	bool IsAreaBoundLandUnit() const;  // land unit that can never leave its current landmass (no embark/hover/walk-water)
+ 	void embark(CvPlot* pPlot);
+ 	void disembark(CvPlot* pPlot);
+ 	inline bool isEmbarked() const

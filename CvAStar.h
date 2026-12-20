@@ -295,6 +295,7 @@ protected:
 	inline int xRange(int iX);
 	inline int yRange(int iY);
 	inline bool isValid(int iX, int iY);
+	inline CvAStarNode* GetNode(int iX, int iY) { return &m_pNodePool[iX * m_iRows + iY]; }
 
 	inline int udFunc(CvAStarFunc func, CvAStarNode* param1, CvAStarNode* param2, int data, const void* cb);
 
@@ -335,7 +336,7 @@ protected:
 	CvAStarNode* m_pBest;            // The best node
 	CvAStarNode* m_pStackHead;		// The Push/Pop stack head
 
-	CvAStarNode** m_ppaaNodes;
+	CvAStarNode* m_pNodePool;		// All nodes in one contiguous, 64-byte aligned block, column-major: index = x * m_iRows + y
 
 	// Scratch buffers
 	void* m_pScratchPtr1;						// Will be cleared to NULL before each GeneratePath call
@@ -347,25 +348,21 @@ protected:
 
 inline int CvAStar::xRange(int iX)
 {
+	// A single hex step can only leave the map by less than one map width, so avoid the hardware division in that case
 	if(m_bWrapX)
 	{
 		if(iX < 0)
 		{
-			return (m_iColumns + (iX % m_iColumns));
+			const int iWrapped = iX + m_iColumns;
+			return (iWrapped > 0) ? iWrapped : (m_iColumns + (iX % m_iColumns));
 		}
 		else if(iX >= m_iColumns)
 		{
-			return (iX % m_iColumns);
-		}
-		else
-		{
-			return iX;
+			const int iWrapped = iX - m_iColumns;
+			return (iWrapped < m_iColumns) ? iWrapped : (iX % m_iColumns);
 		}
 	}
-	else
-	{
-		return iX;
-	}
+	return iX;
 }
 
 
@@ -375,37 +372,23 @@ inline int CvAStar::yRange(int iY)
 	{
 		if(iY < 0)
 		{
-			return (m_iRows + (iY % m_iRows));
+			const int iWrapped = iY + m_iRows;
+			return (iWrapped > 0) ? iWrapped : (m_iRows + (iY % m_iRows));
 		}
 		else if(iY >= m_iRows)
 		{
-			return (iY % m_iRows);
-		}
-		else
-		{
-			return iY;
+			const int iWrapped = iY - m_iRows;
+			return (iWrapped < m_iRows) ? iWrapped : (iY % m_iRows);
 		}
 	}
-	else
-	{
-		return iY;
-	}
+	return iY;
 }
 
 
 inline bool CvAStar::isValid(int iX, int iY)
 {
-	if((iX < 0) || (iX >= m_iColumns))
-	{
-		return false;
-	}
-
-	if((iY < 0) || (iY >= m_iRows))
-	{
-		return false;
-	}
-
-	return true;
+	// One unsigned compare per axis covers both the < 0 and the >= size case
+	return ((unsigned int)iX < (unsigned int)m_iColumns) && ((unsigned int)iY < (unsigned int)m_iRows);
 }
 
 
@@ -477,13 +460,13 @@ public:
 	~CvTwoLayerPathFinder();
 	void Initialize(int iColumns, int iRows, bool bWrapX, bool bWrapY, CvAPointFunc IsPathDestFunc, CvAPointFunc DestValidFunc, CvAHeuristic HeuristicFunc, CvAStarFunc CostFunc, CvAStarFunc ValidFunc, CvAStarFunc NotifyChildFunc, CvAStarFunc NotifyListFunc, CvABegin InitializeFunc, CvAEnd UninitializeFunc, const void* pData);
 	void DeInit();
-	CvAStarNode* GetPartialMoveNode(int iCol, int iRow);
+	inline CvAStarNode* GetPartialMoveNode(int iCol, int iRow) { return &m_pPartialMoveNodePool[iCol * m_iRows + iRow]; }
 	CvPlot* GetPathEndTurnPlot() const;
 
 	bool GenerateUnitPath(const CvUnit* pkUnit, int iXstart, int iYstart, int iXdest, int iYdest, int iInfo = 0, bool bReuse = false);
 
 private:
-	CvAStarNode** m_ppaaPartialMoveNodes;
+	CvAStarNode* m_pPartialMoveNodePool;	// contiguous, column-major: index = col * m_iRows + row
 };
 
 class CvStepPathFinder: public CvAStar

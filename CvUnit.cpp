@@ -2598,7 +2598,11 @@ bool CvUnit::canEnterTerritory(TeamTypes eTeam, bool bIgnoreRightOfPassage, bool
 		return true;
 	}
 
-	TeamTypes eMyTeam = GET_PLAYER(getOwner()).getTeam();
+	const TeamTypes eMyTeam = getTeam();
+	if(eTeam == eMyTeam)
+	{
+		return true;
+	}
 
 	CvTeam& kMyTeam = GET_TEAM(eMyTeam);
 	CvTeam& kTheirTeam = GET_TEAM(eTeam);
@@ -2771,7 +2775,8 @@ bool CvUnit::canEnterTerrain(const CvPlot& enterPlot, byte bMoveFlags) const
 
 	TeamTypes eTeam = getTeam();
 
-	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, enterPlot.getPlotCity() != NULL, bMoveFlags & MOVEFLAG_DECLARE_WAR))
+	const bool bDeclareWarFlag = (bMoveFlags & MOVEFLAG_DECLARE_WAR) != 0;
+	if(canEnterTerritory(enterPlot.getTeam(), false /*bIgnoreRightOfPassage*/, bDeclareWarFlag && enterPlot.isCity(), bDeclareWarFlag))
 	{
 		if(enterPlot.getFeatureType() != NO_FEATURE && enterPlot.getRouteType() == NO_ROUTE)  // assume that all units can use roads and rails
 		{
@@ -3125,6 +3130,10 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 		return false;
 	}
 
+	// Look up the plot's city and whether it is an enemy city once instead of up to 6 times below
+	const CvCity* pPlotCity = plot.getPlotCity();
+	const bool bIsEnemyCity = (pPlotCity != NULL && isEnemy(pPlotCity->getTeam(), &plot));
+
 	// Added in Civ 5: Destination plots can't allow stacked Units of the same type
 #if defined(MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS)
 	if((bMoveFlags & MOVEFLAG_DESTINATION) && (!MOD_GLOBAL_BREAK_CIVILIAN_RESTRICTIONS || !IsCivilianUnit()))
@@ -3162,7 +3171,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 	{
 		if(!(bMoveFlags & MOVEFLAG_ATTACK))
 		{
-			if(plot.isEnemyCity(*this))
+			if(bIsEnemyCity)
 			{
 				return false;
 			}
@@ -3186,14 +3195,14 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 		}
 
 		// Does unit only attack cities?
-		if(IsCityAttackOnly() && !plot.isEnemyCity(*this) && plot.getBestDefender(NO_PLAYER))
+		if(IsCityAttackOnly() && !bIsEnemyCity && plot.getBestDefender(NO_PLAYER))
 		{
 			return false;
 		}
 	}
 
 	// Can't enter an enemy city until it's "defeated"
-	if(plot.isEnemyCity(*this))
+	if(bIsEnemyCity)
 	{
 		if(plot.getPlotCity()->getDamage() < plot.getPlotCity()->GetMaxHitPoints() && !(bMoveFlags & MOVEFLAG_ATTACK))
 		{
@@ -3282,7 +3291,7 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 					if(plot.isVisibleEnemyUnit(this) != (bMoveFlags & MOVEFLAG_ATTACK))
 					{
 						// Prevent an attack from failing if a city is empty but still an "enemy" capable of being attacked (this wouldn't happen before in Civ 4)
-						if(!(bMoveFlags & MOVEFLAG_ATTACK) || !plot.isEnemyCity(*this))
+						if(!(bMoveFlags & MOVEFLAG_ATTACK) || !bIsEnemyCity)
 						{
 							if(!(bMoveFlags & MOVEFLAG_DECLARE_WAR) || (plot.isVisibleOtherUnit(getOwner()) != (bMoveFlags & MOVEFLAG_ATTACK) && !((bMoveFlags & MOVEFLAG_ATTACK) && plot.getPlotCity() && !isNoCapture())))
 							{
@@ -3330,21 +3339,37 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 			}
 
 			bool bPlotContainsCombat = false;
-			if(plot.getNumUnits())
+			const IDInfo* pUnitNode = plot.headUnitNode();
+			if(pUnitNode != NULL)
 			{
-				for(int iUnitLoop = 0; iUnitLoop < plot.getNumUnits(); iUnitLoop++)
+				// Walk the unit list once (O(U)) instead of getUnitByIndex() per unit (O(U^2)); our own units are never at war with us
+				const PlayerTypes eMyOwner = getOwner();
+				const CvTeam& kMyTeam = GET_TEAM(getTeam());
+				const IDInfo* pIter = pUnitNode;
+				while(pIter != NULL)
 				{
-					CvUnit* loopUnit = plot.getUnitByIndex(iUnitLoop);
+					const PlayerTypes eNodeOwner = pIter->eOwner;
+					const int iNodeID = pIter->iID;
+					pIter = plot.nextUnitNode(pIter);
 
-					if(loopUnit && GET_TEAM(getTeam()).isAtWar(plot.getUnitByIndex(iUnitLoop)->getTeam()))
+					if(eNodeOwner == eMyOwner || eNodeOwner < 0 || eNodeOwner >= MAX_PLAYERS)
 					{
-						bEnemyUnitPresent = true;
-						if(!loopUnit->IsDead() && loopUnit->isInCombat())
+						continue;
+					}
+
+					CvPlayer& kNodePlayer = GET_PLAYER(eNodeOwner);
+					if(kMyTeam.isAtWar(kNodePlayer.getTeam()))
+					{
+						CvUnit* loopUnit = kNodePlayer.getUnit(iNodeID);
+						if(loopUnit)
 						{
-							if(loopUnit->getCombatUnit() != this)
+							bEnemyUnitPresent = true;
+							if(!loopUnit->IsDead() && loopUnit->isInCombat() && loopUnit->getCombatUnit() != this)
+							{
 								bPlotContainsCombat = true;
+							}
+							break;
 						}
-						break;
 					}
 				}
 			}
@@ -3356,12 +3381,12 @@ bool CvUnit::canMoveInto(const CvPlot& plot, byte bMoveFlags) const
 
 			if(!isHuman() || plot.isVisible(getTeam()) || bEmbarkedAndAdjacent)
 			{
-				if(plot.isEnemyCity(*this))
+				if(bIsEnemyCity)
 				{
 					return false;
 				}
 
-				if(plot.isVisibleEnemyUnit(this) || (bEmbarkedAndAdjacent && bEnemyUnitPresent))
+				if(pUnitNode != NULL && (plot.isVisibleEnemyUnit(this) || (bEmbarkedAndAdjacent && bEnemyUnitPresent)))
 				{
 					return false;
 				}
@@ -5200,6 +5225,32 @@ bool CvUnit::CanEverEmbark() const
 }
 
 //	--------------------------------------------------------------------------------
+/// True if this is a land unit that can never leave the landmass (area) it is standing on:
+/// it cannot embark, hover, cross all terrain, and no improvement in the game lets units walk on water.
+/// Used to skip pathfinder calls whose result is guaranteed to be "unreachable".
+bool CvUnit::IsAreaBoundLandUnit() const
+{
+	VALIDATE_OBJECT
+
+	if(getDomainType() != DOMAIN_LAND || CanEverEmbark() || IsHoveringUnit() || canMoveAllTerrain())
+	{
+		return false;
+	}
+
+	const int iNumImprovements = GC.getNumImprovementInfos();
+	for(int iI = 0; iI < iNumImprovements; iI++)
+	{
+		CvImprovementEntry* pkImprovementInfo = GC.getImprovementInfo((ImprovementTypes)iI);
+		if(pkImprovementInfo && pkImprovementInfo->IsAllowsWalkWater())
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+//	--------------------------------------------------------------------------------
 void CvUnit::embark(CvPlot* pPlot)
 {
 	VALIDATE_OBJECT
@@ -5700,12 +5751,13 @@ bool CvUnit::canHeal(const CvPlot* pPlot, bool bTestVisible) const
 				int iBestDefenderValue = 0;
 				int iBestDefenderID = 0;
 
-				for(int iUnitLoop = 0; iUnitLoop < plot()->getNumUnits(); iUnitLoop++)
-				{
-					pUnit = plot()->getUnitByIndex(iUnitLoop);
-
-					// Only check land Units vs one another, Naval Units vs one another, etc.
-					if(pUnit->getDomainType() == getDomainType())
+			// Zen5 Wave 27: O(U) linked-list walk instead of O(U^2) getUnitByIndex
+			CvPlot* pMyPlot = plot();
+			const DomainTypes eMyDomain = getDomainType();
+			for(IDInfo* pUnitNode = pMyPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pMyPlot->nextUnitNode(pUnitNode))
+			{
+				pUnit = ::getUnit(*pUnitNode);
+				if(pUnit != NULL && pUnit->getDomainType() == eMyDomain)
 					{
 						if(pUnit->GetBaseCombatStrength() > iBestDefenderValue)
 						{
@@ -9753,28 +9805,32 @@ bool CvUnit::repairFleet()
 	if(!canRepairFleet(pPlot))
 		return false;
 
-	// Do the repairing - first this hex
-	int iUnitLoop;
-	for (iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+	// Zen5 Wave 27: O(U) linked-list walk + owner pre-filter in repairFleet
+	const PlayerTypes eMyOwner = getOwner();
+	for(IDInfo* pUnitNode = pPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pPlot->nextUnitNode(pUnitNode))
 	{
-		CvUnit *pUnit = pPlot->getUnitByIndex(iUnitLoop);
-		if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+		if(pUnitNode->eOwner != eMyOwner) continue;
+		CvUnit *pUnit = ::getUnit(*pUnitNode);
+		if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
 		{
 			pUnit->changeDamage(-pUnit->getDamage());
 		}
 	}
 
 	// And then all adjacent
+	const int iMyX = getX();
+	const int iMyY = getY();
 	for (int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 	{
-		CvPlot *pAdjacentPlot = plotDirection(getX(), getY(), ((DirectionTypes)iI));
+		CvPlot *pAdjacentPlot = plotDirection(iMyX, iMyY, ((DirectionTypes)iI));
 
 		if(pAdjacentPlot != NULL)
 		{
-			for (iUnitLoop = 0; iUnitLoop < pAdjacentPlot->getNumUnits(); iUnitLoop++)
-			{	
-				CvUnit *pUnit = pAdjacentPlot->getUnitByIndex(iUnitLoop);
-				if (pUnit->getOwner() == getOwner() && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
+			for(IDInfo* pUnitNode = pAdjacentPlot->headUnitNode(); pUnitNode != NULL; pUnitNode = pAdjacentPlot->nextUnitNode(pUnitNode))
+			{
+				if(pUnitNode->eOwner != eMyOwner) continue;
+				CvUnit *pUnit = ::getUnit(*pUnitNode);
+				if (pUnit != NULL && (pUnit->isEmbarked() || pUnit->getDomainType() == DOMAIN_SEA))
 				{
 					pUnit->changeDamage(-pUnit->getDamage());
 				}
@@ -11541,9 +11597,20 @@ SpecialUnitTypes CvUnit::getSpecialUnitType() const
 //	--------------------------------------------------------------------------------
 bool CvUnit::IsGreatPerson() const
 {
-	SpecialUnitTypes eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
+	// Cache the DB lookup for SPECIALUNIT_PEOPLE (this is called very often); refresh if the info table changed
+	static int s_iCachedNumSpecialUnits = -1;
+	static const void* s_pCachedFirstSpecialUnitInfo = NULL;
+	static SpecialUnitTypes s_eSpecialUnitGreatPerson = NO_SPECIALUNIT;
+	const int iNumSpecial = GC.getNumSpecialUnitInfos();
+	const void* pFirstSpecialUnitInfo = (iNumSpecial > 0) ? (const void*)GC.getSpecialUnitInfo((SpecialUnitTypes)0) : NULL;
+	if(s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
+	{
+		s_iCachedNumSpecialUnits = iNumSpecial;
+		s_pCachedFirstSpecialUnitInfo = pFirstSpecialUnitInfo;
+		s_eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
+	}
 
-	return (getSpecialUnitType() == eSpecialUnitGreatPerson);
+	return (getSpecialUnitType() == s_eSpecialUnitGreatPerson);
 }
 
 //	--------------------------------------------------------------------------------
@@ -12196,17 +12263,53 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
 	if(isBarbarian())
 		return iPenalty;
 
-	CvPlayerAI& kPlayer = GET_PLAYER(getOwner());
-
-	// Loop through all resources
-	ResourceTypes eResource;
-	int iNumResourceInfos = GC.getNumResourceInfos();
-	for(int iResourceLoop = 0; iResourceLoop < iNumResourceInfos; iResourceLoop++)
+	// Zen5 Wave 21: DB-keyed per-UnitType required strategic resources cache.
+	// ~75% of unit types require 0 strategic resources (instant O(1) return);
+	// remaining ~25% inspect only their 1-2 required resources instead of all 45.
+	static int s_iCachedNumUnits = -1;
+	static int s_iCachedNumRes = -1;
+	static const void* s_pCachedFirstUnitInfo = NULL;
+	static std::vector< std::vector<ResourceTypes> > s_vvUnitReqRes;
+	const int iNumUnits = GC.getNumUnitInfos();
+	const int iNumRes = GC.getNumResourceInfos();
+	const void* pFirstUnitInfo = (iNumUnits > 0) ? (const void*)GC.getUnitInfo((UnitTypes)0) : NULL;
+	if(s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
 	{
-		eResource = (ResourceTypes) iResourceLoop;
+		s_iCachedNumUnits = iNumUnits;
+		s_iCachedNumRes = iNumRes;
+		s_pCachedFirstUnitInfo = pFirstUnitInfo;
+		s_vvUnitReqRes.assign(iNumUnits > 0 ? iNumUnits : 0, std::vector<ResourceTypes>());
+		for(int iU = 0; iU < iNumUnits; ++iU)
+		{
+			CvUnitEntry* pInfo = GC.getUnitInfo((UnitTypes)iU);
+			if(pInfo)
+			{
+				for(int iR = 0; iR < iNumRes; ++iR)
+				{
+					if(pInfo->GetResourceQuantityRequirement(iR) > 0)
+					{
+						s_vvUnitReqRes[iU].push_back((ResourceTypes)iR);
+					}
+				}
+			}
+		}
+	}
 
+	const int iMyUnitType = (int)getUnitType();
+	if(iMyUnitType < 0 || iMyUnitType >= (int)s_vvUnitReqRes.size())
+		return 0;
+	const std::vector<ResourceTypes>& vReq = s_vvUnitReqRes[iMyUnitType];
+	if(vReq.empty())
+		return 0;
+
+	CvPlayerAI& kPlayer = GET_PLAYER(getOwner());
+	const bool bIsMinor = kPlayer.isMinorCiv();
+
+	for(size_t i = 0; i < vReq.size(); ++i)
+	{
+		const ResourceTypes eResource = vReq[i];
 		int iAvailable = kPlayer.getNumResourceAvailable(eResource);
-		if (kPlayer.isMinorCiv())
+		if(bIsMinor)
 		{
 			iAvailable += kPlayer.getResourceExport(eResource);
 		}
@@ -12214,25 +12317,25 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
 		// Over resource limit?
 		if(iAvailable < 0)
 		{
-			if(m_pUnitInfo->GetResourceQuantityRequirement(eResource) > 0)
-			{
-				int iUsed = kPlayer.getNumResourceUsed(eResource);
-				int iMissing = iUsed - kPlayer.getNumResourceTotal(eResource);
+			int iUsed = kPlayer.getNumResourceUsed(eResource);
+			int iMissing = iUsed - kPlayer.getNumResourceTotal(eResource);
 
-				CvAssertMsg(iUsed > 0, "Number of used resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
-				if (iUsed <= 0)
-					continue;
-				CvAssertMsg(iMissing > 0, "Number of missing resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
-				if (iMissing <= 0)
-					continue;
+			CvAssertMsg(iUsed > 0, "Number of used resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
+			if(iUsed <= 0)
+				continue;
+			CvAssertMsg(iMissing > 0, "Number of missing resources is zero or negative, this is unexpected. Please send Anton your save file and version.");
+			if(iMissing <= 0)
+				continue;
 
-				double dDeficit = (double) iMissing / (double) iUsed;
-				iPenalty += (int) floor((dDeficit) * GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY()); // round down (for larger negative penalty)
-			}
+			double dDeficit = (double) iMissing / (double) iUsed;
+			iPenalty += (int) floor((dDeficit) * GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
 		}
 	}
 
-	iPenalty = max(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
+	if(iPenalty != 0)
+	{
+		iPenalty = max(iPenalty, GC.getSTRATEGIC_RESOURCE_EXHAUSTED_PENALTY());
+	}
 	return iPenalty;
 }
 
@@ -12364,9 +12467,10 @@ int CvUnit::GetGenericMaxStrengthModifier(const CvUnit* pOtherUnit, const CvPlot
 		iModifier += iNearbyImprovementModifier;
 	}
 
-	// Adjacent Friendly military Unit?
-	if(IsFriendlyUnitAdjacent(/*bCombatUnit*/ true))
-		iModifier += GetAdjacentModifier();
+	// Adjacent Friendly military Unit? (Zen5 Wave 21: check GetAdjacentModifier() != 0 BEFORE 6-plot scan - ~99% skip)
+	const int iAdjMod = GetAdjacentModifier();
+	if(iAdjMod != 0 && IsFriendlyUnitAdjacent(/*bCombatUnit*/ true))
+		iModifier += iAdjMod;
 
 	// Our empire fights well in Golden Ages?
 	if(kPlayer.isGoldenAge())
@@ -16259,7 +16363,7 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 					{
 						// Is this a valid Promotion for the UnitCombatType?
 						if(m_pUnitInfo->GetUnitCombatType() != NO_UNITCOMBAT &&
-						        (::IsPromotionValidForUnitCombatType(ePromotion, getUnitType()) || ::IsPromotionValidForUnitCombatType(ePromotion, getUnitType())))
+						        ::IsPromotionValidForUnitCombatType(ePromotion, getUnitType()))
 						{
 							setHasPromotion(ePromotion, true);
 						}

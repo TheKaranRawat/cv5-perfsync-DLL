@@ -259,6 +259,7 @@ public:
 	bool canDisembarkOnto(const CvPlot& pOriginPlot, const CvPlot& pTargetPlot, bool bOverrideEmbarkedCheck = false, bool bIsDestination = false) const;
 	bool canDisembarkOnto(const CvPlot& pTargetPlot, bool bIsDestination = false) const;
 	bool CanEverEmbark() const;  // can this unit ever change into an embarked unit
+	bool IsAreaBoundLandUnit() const;  // land unit that can never leave its current landmass (no embark/hover/walk-water)
 	void embark(CvPlot* pPlot);
 	void disembark(CvPlot* pPlot);
 	inline bool isEmbarked() const

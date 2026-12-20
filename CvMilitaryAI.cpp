@@ -21,6 +21,57 @@
 // must be included after all other headers
 #include "LintFree.h"
 
+namespace
+{
+	// Cache of info-type ids the Military AI looks up by name very often.
+	// It is rebuilt whenever the flavor table changes (different count, storage or database object).
+	struct MilitaryInfoCache
+	{
+		const void* pDBKey;
+		const void* pFirstFlavor;
+		int iNumFlavors;
+		FlavorTypes eFlavorNaval;
+		FlavorTypes eFlavorOffense;
+		FlavorTypes eFlavorDefense;
+		FlavorTypes eFlavorUseNuke;
+		FlavorTypes eFlavorRanged;
+		EconomicAIStrategyTypes eEconNavalMap;
+		EconomicAIStrategyTypes eEconLosingMoney;
+		AIGrandStrategyTypes eGSConquest;
+		MilitaryAIStrategyTypes eMilBarbs;
+		MilitaryAIStrategyTypes eMilAtWar;
+		MilitaryAIStrategyTypes eMilDefCritical;
+		MilitaryAIStrategyTypes eMilWarMob;
+	};
+
+	static inline const MilitaryInfoCache& GetMilitaryInfoCache()
+	{
+		static MilitaryInfoCache s_cache = { NULL, NULL, -1 };
+		const void* pKey = GC.GetGameBuildings();
+		const int iNumFlavors = GC.getNumFlavorTypes();
+		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
+		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+		{
+			s_cache.eFlavorNaval     = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL");
+			s_cache.eFlavorOffense   = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE");
+			s_cache.eFlavorDefense   = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_DEFENSE");
+			s_cache.eFlavorUseNuke   = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_USE_NUKE");
+			s_cache.eFlavorRanged    = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_RANGED");
+			s_cache.eEconNavalMap    = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+			s_cache.eEconLosingMoney = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_LOSING_MONEY");
+			s_cache.eGSConquest      = (AIGrandStrategyTypes)GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+			s_cache.eMilBarbs        = (MilitaryAIStrategyTypes)GC.getInfoTypeForString("MILITARYAISTRATEGY_ERADICATE_BARBARIANS");
+			s_cache.eMilAtWar        = (MilitaryAIStrategyTypes)GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
+			s_cache.eMilDefCritical  = (MilitaryAIStrategyTypes)GC.getInfoTypeForString("MILITARYAISTRATEGY_EMPIRE_DEFENSE_CRITICAL");
+			s_cache.eMilWarMob       = (MilitaryAIStrategyTypes)GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
+			s_cache.pDBKey = pKey;
+			s_cache.pFirstFlavor = pFirstFlavor;
+			s_cache.iNumFlavors = iNumFlavors;
+		}
+		return s_cache;
+	}
+}
+
 CvMilitaryAIStrategyXMLEntry::CvMilitaryAIStrategyXMLEntry(void):
 	m_piPlayerFlavorValue(NULL),
 	m_piCityFlavorValue(NULL),
@@ -729,7 +780,7 @@ bool CvMilitaryAI::RequestSpecificAttack(CvMilitaryTarget kTarget, int iNumUnits
 				pOperation = m_pPlayer->addAIOperation(AI_OPERATION_BASIC_CITY_ATTACK, kTarget.m_pTargetCity->getOwner(), kTarget.m_pTargetCity->getArea(), kTarget.m_pTargetCity, kTarget.m_pMusterCity);
 				if (pOperation != NULL && !pOperation->ShouldAbort() && kTarget.m_pTargetCity->isCoastal(GC.getMIN_WATER_SIZE_FOR_OCEAN()))
 				{
-					int iFlavorNaval = m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
+					int iFlavorNaval = m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(GetMilitaryInfoCache().eFlavorNaval);
 					int iNumSuperiority = m_pPlayer->numOperationsOfType(AI_OPERATION_NAVAL_SUPERIORITY);
 					int iNumBombard = m_pPlayer->numOperationsOfType(AI_OPERATION_NAVAL_BOMBARDMENT);
 					int iMaxOperations = iFlavorNaval / 2;
@@ -2163,13 +2214,13 @@ void CvMilitaryAI::UpdateBaseData()
 	float fMultiplier;
 	int iNumUnitsWanted = 0;
 	bool bNavalMap = false;
-	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+	EconomicAIStrategyTypes eStrategyNavalMap = GetMilitaryInfoCache().eEconNavalMap;
 	if (m_pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyNavalMap))
 	{
 		bNavalMap = true;
 	}
-	int iFlavorOffense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE"));
-	int iFlavorDefense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_DEFENSE"));
+	int iFlavorOffense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorOffense);
+	int iFlavorDefense = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorDefense);
 
 #if defined(MOD_AI_SMART_V3)
 	// This value will be between 10 and 100 based on highest threat without Xml values altered.
@@ -2219,7 +2270,7 @@ void CvMilitaryAI::UpdateBaseData()
 
 		// if we are going for conquest we want at least one more task force
 		bool bConquestGrandStrategy = false;
-		AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+		AIGrandStrategyTypes eConquestGrandStrategy = GetMilitaryInfoCache().eGSConquest;
 		if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 		{
 			if(m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
@@ -2345,21 +2396,25 @@ void CvMilitaryAI::ScanForBarbarians()
 	m_iBarbarianCampCount = 0;
 	m_iVisibleBarbarianCount = 0;
 
-	TeamTypes eTeam = m_pPlayer->getTeam();
+	const TeamTypes eTeam = m_pPlayer->getTeam();
+	const PlayerTypes eMyID = m_pPlayer->GetID();
+	const int iBarbCampImprovement = GC.getBARBARIAN_CAMP_IMPROVEMENT();
+	CvMap& kMap = GC.getMap();
+	const int iNumPlots = kMap.numPlots();
 
 	// Look at revealed Barbarian camps and visible units
-	for(iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
+	for(iPlotLoop = 0; iPlotLoop < iNumPlots; iPlotLoop++)
 	{
-		pPlot = GC.getMap().plotByIndexUnchecked(iPlotLoop);
+		pPlot = kMap.plotByIndexUnchecked(iPlotLoop);
 
 		if(pPlot->isRevealed(eTeam))
 		{
-			if(pPlot->getImprovementType() == GC.getBARBARIAN_CAMP_IMPROVEMENT())
+			if(pPlot->getImprovementType() == iBarbCampImprovement)
 			{
 				m_iBarbarianCampCount++;
 
 				// Count it as 10 camps if sitting inside our territory, that is annoying!
-				if(pPlot->getOwner() == m_pPlayer->GetID())
+				if(pPlot->getOwner() == eMyID)
 				{
 					m_iBarbarianCampCount += 9;
 				}
@@ -2386,7 +2441,8 @@ void CvMilitaryAI::ScanForBarbarians()
 			}
 		}
 
-		if(pPlot->isVisible(eTeam))
+		// Only plots that hold at least one unit can contain a barbarian unit
+		if(pPlot->headUnitNode() != NULL && pPlot->isVisible(eTeam))
 		{
 			if(pPlot->plotCount(NULL, -1, -1, BARBARIAN_PLAYER, BARBARIAN_TEAM))
 			{
@@ -2575,64 +2631,80 @@ void CvMilitaryAI::UpdateMilitaryStrategies()
 			// Strategy isn't obsolete, so test triggers as normal
 			else
 			{
-				CvString strStrategyName = (CvString) pStrategy->GetType();
-
-				// Check all of the Strategy Triggers
-				if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_MILITARY_UNITS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughMilitaryUnits(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_EMPIRE_DEFENSE")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EmpireDefense(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_EMPIRE_DEFENSE_CRITICAL")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EmpireDefenseCritical(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_NAVAL_UNITS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughNavalUnits(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_NAVAL_UNITS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedNavalUnits(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_NAVAL_UNITS_CRITICAL")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedNavalUnitsCritical(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_WAR_MOBILIZATION")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_WarMobilization(eStrategy, m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_AT_WAR")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_AtWar(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_MINOR_CIV_GENERAL_DEFENSE")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivGeneralDefense();
-				else if(strStrategyName == "MILITARYAISTRATEGY_MINOR_CIV_THREAT_ELEVATED")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivThreatElevated(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_MINOR_CIV_THREAT_CRITICAL")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivThreatCritical(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ERADICATE_BARBARIANS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EradicateBarbarians(eStrategy, m_pPlayer, m_iBarbarianCampCount, m_iVisibleBarbarianCount);
-				else if(strStrategyName == "MILITARYAISTRATEGY_WINNING_WARS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_WinningWars(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_LOSING_WARS")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_LosingWars(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_RANGED")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedRangedUnits(m_pPlayer, m_iNumRangedLandUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_RANGED")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughRangedUnits(m_pPlayer, m_iNumRangedLandUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_RANGED_EARLY")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedRangedDueToEarlySneakAttack(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_MOBILE")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedMobileUnits(m_pPlayer, m_iNumMobileLandUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_MOBILE")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughMobileUnits(m_pPlayer, m_iNumMobileLandUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_AIR")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAirUnits(m_pPlayer, m_iNumAirUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_AIR")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughAirUnits(m_pPlayer, m_iNumAirUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_NUKE")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedANuke(m_pPlayer);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_ANTIAIR")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAntiAirUnits(m_pPlayer, m_iNumAntiAirUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_ENOUGH_ANTIAIR")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughAntiAirUnits(m_pPlayer, m_iNumAntiAirUnits, m_iNumMeleeLandUnits);
-				else if(strStrategyName == "MILITARYAISTRATEGY_NEED_AIR_CARRIER")
-					bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAirCarriers(m_pPlayer);
-
-				// Never found it?  Assume it is scenario-specific and should be on unless disabled by Lua hook
-				else
+				// Strategy kinds are looked up once per strategy table (cached) instead of building a CvString and doing up to 25 string compares per strategy
+				CvMilitaryAIStrategyXMLEntries* pMilStrats = GetMilitaryAIStrategies();
+				const int iNumMilStrats = pMilStrats->GetNumMilitaryAIStrategies();
+				static int s_iCachedNumMilStrats = -1;
+				static CvMilitaryAIStrategyXMLEntry* s_pCachedMilStrat0 = NULL;
+				static std::vector<int> s_aiMilStratKind;
+				CvMilitaryAIStrategyXMLEntry* pMil0 = (iNumMilStrats > 0) ? pMilStrats->GetEntry(0) : NULL;
+				if(s_iCachedNumMilStrats != iNumMilStrats || s_pCachedMilStrat0 != pMil0)
 				{
-					bStrategyShouldBeActive = true;
+					s_iCachedNumMilStrats = iNumMilStrats;
+					s_pCachedMilStrat0 = pMil0;
+					s_aiMilStratKind.assign(iNumMilStrats, 0);
+					for(int iK = 0; iK < iNumMilStrats; ++iK)
+					{
+						CvMilitaryAIStrategyXMLEntry* pE = pMilStrats->GetEntry(iK);
+						const char* szType = pE ? pE->GetType() : NULL;
+						if(szType)
+						{
+				if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_MILITARY_UNITS") == 0) s_aiMilStratKind[iK] = 1;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_EMPIRE_DEFENSE") == 0) s_aiMilStratKind[iK] = 2;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_EMPIRE_DEFENSE_CRITICAL") == 0) s_aiMilStratKind[iK] = 3;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_NAVAL_UNITS") == 0) s_aiMilStratKind[iK] = 4;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_NAVAL_UNITS") == 0) s_aiMilStratKind[iK] = 5;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_NAVAL_UNITS_CRITICAL") == 0) s_aiMilStratKind[iK] = 6;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_WAR_MOBILIZATION") == 0) s_aiMilStratKind[iK] = 7;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_AT_WAR") == 0) s_aiMilStratKind[iK] = 8;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_MINOR_CIV_GENERAL_DEFENSE") == 0) s_aiMilStratKind[iK] = 9;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_MINOR_CIV_THREAT_ELEVATED") == 0) s_aiMilStratKind[iK] = 10;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_MINOR_CIV_THREAT_CRITICAL") == 0) s_aiMilStratKind[iK] = 11;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ERADICATE_BARBARIANS") == 0) s_aiMilStratKind[iK] = 12;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_WINNING_WARS") == 0) s_aiMilStratKind[iK] = 13;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_LOSING_WARS") == 0) s_aiMilStratKind[iK] = 14;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_RANGED") == 0) s_aiMilStratKind[iK] = 15;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_RANGED") == 0) s_aiMilStratKind[iK] = 16;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_RANGED_EARLY") == 0) s_aiMilStratKind[iK] = 17;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_MOBILE") == 0) s_aiMilStratKind[iK] = 18;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_MOBILE") == 0) s_aiMilStratKind[iK] = 19;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_AIR") == 0) s_aiMilStratKind[iK] = 20;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_AIR") == 0) s_aiMilStratKind[iK] = 21;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_NUKE") == 0) s_aiMilStratKind[iK] = 22;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_ANTIAIR") == 0) s_aiMilStratKind[iK] = 23;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_ENOUGH_ANTIAIR") == 0) s_aiMilStratKind[iK] = 24;
+				else if(strcmp(szType, "MILITARYAISTRATEGY_NEED_AIR_CARRIER") == 0) s_aiMilStratKind[iK] = 25;
+						}
+					}
+				}
+				switch(s_aiMilStratKind[iStrategiesLoop])
+				{
+				case 1: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughMilitaryUnits(m_pPlayer); break;
+				case 2: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EmpireDefense(m_pPlayer); break;
+				case 3: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EmpireDefenseCritical(m_pPlayer); break;
+				case 4: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughNavalUnits(m_pPlayer); break;
+				case 5: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedNavalUnits(m_pPlayer); break;
+				case 6: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedNavalUnitsCritical(m_pPlayer); break;
+				case 7: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_WarMobilization(eStrategy, m_pPlayer); break;
+				case 8: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_AtWar(m_pPlayer); break;
+				case 9: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivGeneralDefense(); break;
+				case 10: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivThreatElevated(m_pPlayer); break;
+				case 11: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_MinorCivThreatCritical(m_pPlayer); break;
+				case 12: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EradicateBarbarians(eStrategy, m_pPlayer, m_iBarbarianCampCount, m_iVisibleBarbarianCount); break;
+				case 13: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_WinningWars(m_pPlayer); break;
+				case 14: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_LosingWars(m_pPlayer); break;
+				case 15: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedRangedUnits(m_pPlayer, m_iNumRangedLandUnits, m_iNumMeleeLandUnits); break;
+				case 16: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughRangedUnits(m_pPlayer, m_iNumRangedLandUnits, m_iNumMeleeLandUnits); break;
+				case 17: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedRangedDueToEarlySneakAttack(m_pPlayer); break;
+				case 18: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedMobileUnits(m_pPlayer, m_iNumMobileLandUnits, m_iNumMeleeLandUnits); break;
+				case 19: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughMobileUnits(m_pPlayer, m_iNumMobileLandUnits, m_iNumMeleeLandUnits); break;
+				case 20: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAirUnits(m_pPlayer, m_iNumAirUnits, m_iNumMeleeLandUnits); break;
+				case 21: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughAirUnits(m_pPlayer, m_iNumAirUnits, m_iNumMeleeLandUnits); break;
+				case 22: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedANuke(m_pPlayer); break;
+				case 23: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAntiAirUnits(m_pPlayer, m_iNumAntiAirUnits, m_iNumMeleeLandUnits); break;
+				case 24: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_EnoughAntiAirUnits(m_pPlayer, m_iNumAntiAirUnits, m_iNumMeleeLandUnits); break;
+				case 25: bStrategyShouldBeActive = MilitaryAIHelpers::IsTestStrategy_NeedAirCarriers(m_pPlayer); break;
+				default: bStrategyShouldBeActive = true; break;
 				}
 
 				// Check Lua hook
@@ -2783,9 +2855,9 @@ void CvMilitaryAI::UpdateOperations()
 	WarStateTypes eWarState;
 	CvAIOperation* pOperation;
 
-	MilitaryAIStrategyTypes eStrategyBarbs = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_ERADICATE_BARBARIANS");
-	MilitaryAIStrategyTypes eStrategyFightAWar = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
-	MilitaryAIStrategyTypes eBuildCriticalDefenses = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_EMPIRE_DEFENSE_CRITICAL");
+	MilitaryAIStrategyTypes eStrategyBarbs = GetMilitaryInfoCache().eMilBarbs;
+	MilitaryAIStrategyTypes eStrategyFightAWar = GetMilitaryInfoCache().eMilAtWar;
+	MilitaryAIStrategyTypes eBuildCriticalDefenses = GetMilitaryInfoCache().eMilDefCritical;
 
 	// SEE IF THERE ARE OPERATIONS THAT NEED TO BE ABORTED
 
@@ -3105,7 +3177,7 @@ void CvMilitaryAI::UpdateOperations()
 
 						if (bRollForNuke)
 						{
-							int iFlavorNuke = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_USE_NUKE"));
+							int iFlavorNuke = m_pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorUseNuke);
 							int iRoll  = GC.getGame().getJonRandNum(10, "Roll to see if we're going to nuke!");
 							int iRoll2 = GC.getGame().getJonRandNum(10, "Second roll to see if we're going to nuke!");
 							if (iRoll < iFlavorNuke && iRoll2 < iFlavorNuke)
@@ -3364,7 +3436,7 @@ void CvMilitaryAI::UpdateOperations()
 	// Naval operations (vs. opportunity targets)
 	//
 	// Total number of these operations can't exceed (FLAVOR_NAVAL / 2)
-	int iFlavorNaval = m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
+	int iFlavorNaval = m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(GetMilitaryInfoCache().eFlavorNaval);
 	int iNumSuperiority = m_pPlayer->numOperationsOfType(AI_OPERATION_NAVAL_SUPERIORITY);
 	int iNumBombard = m_pPlayer->numOperationsOfType(AI_OPERATION_NAVAL_BOMBARDMENT);
 	int iMaxOperations = iFlavorNaval / 2;
@@ -3417,7 +3489,7 @@ void CvMilitaryAI::MakeEmergencyPurchases()
 	CvAIOperation* nextOp;
 
 	// Are we winning all the wars we are in?
-	MilitaryAIStrategyTypes eStrategyAtWar = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
+	MilitaryAIStrategyTypes eStrategyAtWar = GetMilitaryInfoCache().eMilAtWar;
 	if(!IsUsingStrategy(eStrategyAtWar) || m_pPlayer->GetDiplomacyAI()->GetStateAllWars() == STATE_ALL_WARS_WINNING)
 	{
 		// Is there an operation waiting for one more unit?
@@ -3450,11 +3522,11 @@ void CvMilitaryAI::MakeOffensivePurchases()
 	}
 
 	// Are we winning all the wars we are in?
-	MilitaryAIStrategyTypes eStrategyAtWar = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
+	MilitaryAIStrategyTypes eStrategyAtWar = GetMilitaryInfoCache().eMilAtWar;
 	if(!IsUsingStrategy(eStrategyAtWar) || m_pPlayer->GetDiplomacyAI()->GetStateAllWars() == STATE_ALL_WARS_WINNING)
 	{
 		// Do we have a high offensive personality flavor and our military could be larger?
-		if (m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE")) >= 7 &&
+		if (m_pPlayer->GetFlavorManager()->GetPersonalityIndividualFlavor(GetMilitaryInfoCache().eFlavorOffense) >= 7 &&
 			(GetPercentOfRecommendedMilitarySize() < 100 || m_eNavalDefenseState > DEFENSE_STATE_ENOUGH))
 		{
 			// Do we have operations running (if so let them recruit the units)?
@@ -3553,7 +3625,7 @@ void CvMilitaryAI::DisbandObsoleteUnits()
 	}
 
 	// Are we running at a deficit?
-	EconomicAIStrategyTypes eStrategyLosingMoney = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_LOSING_MONEY");
+	EconomicAIStrategyTypes eStrategyLosingMoney = GetMilitaryInfoCache().eEconLosingMoney;
 	bInDeficit = m_pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyLosingMoney);
 
 	int iGoldSpentOnUnits = m_pPlayer->GetTreasury()->GetExpensePerTurnUnitMaintenance();
@@ -3563,7 +3635,7 @@ void CvMilitaryAI::DisbandObsoleteUnits()
 	bInDeficit = bInDeficit || iAverageGoldPerUnit > 5;
 
 	// Are we running anything other than the Conquest Grand Strategy?
-	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	AIGrandStrategyTypes eConquestGrandStrategy = GetMilitaryInfoCache().eGSConquest;
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
 		if(m_pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
@@ -4571,11 +4643,11 @@ int MilitaryAIHelpers::GetWeightThresholdModifier(MilitaryAIStrategyTypes eStrat
 bool MilitaryAIHelpers::IsTestStrategy_EnoughMilitaryUnits(CvPlayer* pPlayer)
 {
 	// Are we running at a deficit?
-	EconomicAIStrategyTypes eStrategyLosingMoney = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_LOSING_MONEY");
+	EconomicAIStrategyTypes eStrategyLosingMoney = GetMilitaryInfoCache().eEconLosingMoney;
 	bool bInDeficit = pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyLosingMoney);
 
 	// Are we running anything other than the Conquest Grand Strategy?
-	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	AIGrandStrategyTypes eConquestGrandStrategy = GetMilitaryInfoCache().eGSConquest;
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
 		if(bInDeficit || pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() != eConquestGrandStrategy || pPlayer->GetMilitaryAI()->GetPercentOfRecommendedMilitarySize() > 125)
@@ -4656,7 +4728,7 @@ bool MilitaryAIHelpers::IsTestStrategy_WarMobilization(MilitaryAIStrategyTypes e
 	PlayerTypes eOtherPlayer;
 
 	// If we're at war don't bother with this Strategy
-	MilitaryAIStrategyTypes eStrategyAtWar = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
+	MilitaryAIStrategyTypes eStrategyAtWar = GetMilitaryInfoCache().eMilAtWar;
 
 	if(eStrategyAtWar != NO_MILITARYAISTRATEGY)
 	{
@@ -4667,7 +4739,7 @@ bool MilitaryAIHelpers::IsTestStrategy_WarMobilization(MilitaryAIStrategyTypes e
 	}
 
 	// Are we running the Conquest Grand Strategy?
-	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	AIGrandStrategyTypes eConquestGrandStrategy = GetMilitaryInfoCache().eGSConquest;
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)
@@ -4759,7 +4831,7 @@ bool MilitaryAIHelpers::IsTestStrategy_EradicateBarbarians(MilitaryAIStrategyTyp
 	PlayerTypes eOtherPlayer;
 
 	// If we're at war don't bother with this Strategy (unless it is clear we are already winning)
-	MilitaryAIStrategyTypes eStrategyAtWar = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_AT_WAR");
+	MilitaryAIStrategyTypes eStrategyAtWar = GetMilitaryInfoCache().eMilAtWar;
 	if(eStrategyAtWar != NO_MILITARYAISTRATEGY)
 	{
 		if(pPlayer->GetMilitaryAI()->IsUsingStrategy(eStrategyAtWar))
@@ -4843,7 +4915,7 @@ bool MilitaryAIHelpers::IsTestStrategy_LosingWars(CvPlayer* pPlayer)
 /// "Enough Ranged" Player Strategy: If a player has too many ranged units
 bool MilitaryAIHelpers::IsTestStrategy_EnoughRangedUnits(CvPlayer* pPlayer, int iNumRanged, int iNumMelee)
 {
-	int iFlavorRange = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RANGED"));
+	int iFlavorRange = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorRanged);
 	int iRatio = iNumRanged * 10 / max(1,iNumMelee+iNumRanged);
 	return (iRatio >= iFlavorRange);
 }
@@ -4851,7 +4923,7 @@ bool MilitaryAIHelpers::IsTestStrategy_EnoughRangedUnits(CvPlayer* pPlayer, int 
 /// "Need Ranged" Player Strategy: If a player has too many melee units
 bool MilitaryAIHelpers::IsTestStrategy_NeedRangedUnits(CvPlayer* pPlayer, int iNumRanged, int iNumMelee)
 {
-	int iFlavorRange = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_RANGED"));
+	int iFlavorRange = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorRanged);
 	int iRatio = iNumRanged * 10 / max(1,iNumMelee+iNumRanged);
 	return (iRatio <= iFlavorRange / 2);
 }
@@ -4859,7 +4931,7 @@ bool MilitaryAIHelpers::IsTestStrategy_NeedRangedUnits(CvPlayer* pPlayer, int iN
 /// "Need Ranged Early" Player Strategy: If a player is planning a early sneak attack we need to make sure that ranged are built since this will block this
 bool MilitaryAIHelpers::IsTestStrategy_NeedRangedDueToEarlySneakAttack(CvPlayer* pPlayer)
 {
-	MilitaryAIStrategyTypes eStrategyWarMob = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
+	MilitaryAIStrategyTypes eStrategyWarMob = GetMilitaryInfoCache().eMilWarMob;
 	if(eStrategyWarMob != NO_MILITARYAISTRATEGY)
 	{
 		if(pPlayer->GetMilitaryAI()->IsUsingStrategy(eStrategyWarMob))
@@ -5062,7 +5134,7 @@ bool MilitaryAIHelpers::IsTestStrategy_NeedAirCarriers(CvPlayer* pPlayer)
 int MilitaryAIHelpers::ComputeRecommendedNavySize(CvPlayer* pPlayer)
 {
 	int iNumUnitsWanted = 0;
-	int iFlavorNaval = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL"));
+	int iFlavorNaval = pPlayer->GetGrandStrategyAI()->GetPersonalityAndGrandStrategy(GetMilitaryInfoCache().eFlavorNaval);
 	// cap at 10?
 
 	double dMultiplier;
@@ -5088,7 +5160,7 @@ int MilitaryAIHelpers::ComputeRecommendedNavySize(CvPlayer* pPlayer)
 
 	iNumUnitsWanted = max(1,iNumUnitsWanted);
 
-	EconomicAIStrategyTypes eStrategyNavalMap = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_NAVAL_MAP");
+	EconomicAIStrategyTypes eStrategyNavalMap = GetMilitaryInfoCache().eEconNavalMap;
 	EconomicAIStrategyTypes eExpandOtherContinents = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_EXPAND_TO_OTHER_CONTINENTS");
 	if (pPlayer->GetEconomicAI()->IsUsingStrategy(eStrategyNavalMap) || pPlayer->GetEconomicAI()->IsUsingStrategy(eExpandOtherContinents))
 	{
@@ -5105,7 +5177,7 @@ int MilitaryAIHelpers::ComputeRecommendedNavySize(CvPlayer* pPlayer)
 	// if we are going for conquest we want at least one more task force
 	int iGT = GC.getGame().getGameTurn();
 	iGT = min(iGT,200);
-	AIGrandStrategyTypes eConquestGrandStrategy = (AIGrandStrategyTypes) GC.getInfoTypeForString("AIGRANDSTRATEGY_CONQUEST");
+	AIGrandStrategyTypes eConquestGrandStrategy = GetMilitaryInfoCache().eGSConquest;
 	if(eConquestGrandStrategy != NO_AIGRANDSTRATEGY)
 	{
 		if(pPlayer->GetGrandStrategyAI()->GetActiveGrandStrategy() == eConquestGrandStrategy)

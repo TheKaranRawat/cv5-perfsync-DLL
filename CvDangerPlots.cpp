@@ -118,6 +118,13 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 			continue;
 		}
 
+		// A human evaluator ignores all danger from players it is not at war with
+		// (IsDangerByRelationshipZero() / ModifyDangerByRelationship() would zero every value below), so skip the whole player
+		if(thisPlayer.isHuman() && !GET_TEAM(thisTeam).isAtWar(eTeam))
+		{
+			continue;
+		}
+
 		//for each unit
 		int iLoop;
 		CvUnit* pLoopUnit = NULL;
@@ -213,9 +220,11 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 			{
 				if(!ShouldIgnoreCitadel(pPlot, bIgnoreVisibility))
 				{
+					const int iPlotX = pPlot->getX();
+					const int iPlotY = pPlot->getY();
 					for(int iI = 0; iI < NUM_DIRECTION_TYPES; iI++)
 					{
-						pAdjacentPlot = plotDirection(pPlot->getX(), pPlot->getY(), ((DirectionTypes)iI));
+						pAdjacentPlot = plotDirection(iPlotX, iPlotY, ((DirectionTypes)iI));
 
 						if(pAdjacentPlot != NULL)
 						{
@@ -280,7 +289,9 @@ int CvDangerPlots::GetCityDanger(CvCity* pCity)
 	CvAssertMsg(pCity->getOwner() == m_ePlayer, "City does not belong to us");
 
 	CvPlot* pPlot = pCity->plot();
-	int iEvalRange = GC.getAI_DIPLO_PLOT_RANGE_FROM_CITY_HOME_FRONT();
+	const int iCityX = pPlot->getX();
+	const int iCityY = pPlot->getY();
+	const int iEvalRange = GC.getAI_DIPLO_PLOT_RANGE_FROM_CITY_HOME_FRONT();
 
 	int iDangerValue = 0;
 
@@ -288,7 +299,7 @@ int CvDangerPlots::GetCityDanger(CvCity* pCity)
 	{
 		for(int iY = -iEvalRange; iY <= iEvalRange; iY++)
 		{
-			CvPlot* pEvalPlot = plotXYWithRangeCheck(pPlot->getX(), pPlot->getY(), iX, iY, iEvalRange);
+			CvPlot* pEvalPlot = plotXYWithRangeCheck(iCityX, iCityY, iX, iY, iEvalRange);
 			if(!pEvalPlot)
 			{
 				continue;

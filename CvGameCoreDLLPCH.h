@@ -179,3 +179,9 @@ using namespace fastdelegate;
 #endif //FINAL_RELEASE
 
 #endif	// CVGAMECOREDLLPCH_H
+
+#ifndef __clang__
+#define ZEN5_PREFETCH_COMPAT
+#include <xmmintrin.h>
+#define __builtin_prefetch(addr, rw, loc) _mm_prefetch((const char*)(addr), _MM_HINT_T0)
+#endif
