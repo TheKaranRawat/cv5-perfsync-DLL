@@ -30,6 +30,7 @@ namespace
 		const void* pDBKey;
 		const void* pFirstFlavor;
 		int iNumFlavors;
+		int iGeneration;
 		FlavorTypes eFlavorNaval;
 		FlavorTypes eFlavorOffense;
 		FlavorTypes eFlavorDefense;
@@ -46,11 +47,11 @@ namespace
 
 	static inline const MilitaryInfoCache& GetMilitaryInfoCache()
 	{
-		static MilitaryInfoCache s_cache = { NULL, NULL, -1 };
+		static MilitaryInfoCache s_cache = { NULL, NULL, -1, -1 };
 		const void* pKey = GC.GetGameBuildings();
 		const int iNumFlavors = GC.getNumFlavorTypes();
 		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
-		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+		if (s_cache.iGeneration != GC.getInfoCacheGeneration() || s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
 		{
 			s_cache.eFlavorNaval     = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL");
 			s_cache.eFlavorOffense   = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE");
@@ -67,6 +68,7 @@ namespace
 			s_cache.pDBKey = pKey;
 			s_cache.pFirstFlavor = pFirstFlavor;
 			s_cache.iNumFlavors = iNumFlavors;
+			s_cache.iGeneration = GC.getInfoCacheGeneration();
 		}
 		return s_cache;
 	}
@@ -2634,12 +2636,14 @@ void CvMilitaryAI::UpdateMilitaryStrategies()
 				// Strategy kinds are looked up once per strategy table (cached) instead of building a CvString and doing up to 25 string compares per strategy
 				CvMilitaryAIStrategyXMLEntries* pMilStrats = GetMilitaryAIStrategies();
 				const int iNumMilStrats = pMilStrats->GetNumMilitaryAIStrategies();
+				static int s_iCachedGenMilStrats = -1;
 				static int s_iCachedNumMilStrats = -1;
 				static CvMilitaryAIStrategyXMLEntry* s_pCachedMilStrat0 = NULL;
 				static std::vector<int> s_aiMilStratKind;
 				CvMilitaryAIStrategyXMLEntry* pMil0 = (iNumMilStrats > 0) ? pMilStrats->GetEntry(0) : NULL;
-				if(s_iCachedNumMilStrats != iNumMilStrats || s_pCachedMilStrat0 != pMil0)
+				if(s_iCachedGenMilStrats != GC.getInfoCacheGeneration() || s_iCachedNumMilStrats != iNumMilStrats || s_pCachedMilStrat0 != pMil0)
 				{
+					s_iCachedGenMilStrats = GC.getInfoCacheGeneration();
 					s_iCachedNumMilStrats = iNumMilStrats;
 					s_pCachedMilStrat0 = pMil0;
 					s_aiMilStratKind.assign(iNumMilStrats, 0);

@@ -33,6 +33,7 @@ namespace
 		const void* pDBKey;
 		const void* pFirstFlavor;
 		int iNumFlavors;
+		int iGeneration;
 		FlavorTypes eDefense;
 		FlavorTypes eOffense;
 		FlavorTypes eExpansion;
@@ -46,11 +47,11 @@ namespace
 
 	static inline const HomelandFlavorCache& GetHomelandFlavorCache()
 	{
-		static HomelandFlavorCache s_cache = { NULL, NULL, -1 };
+		static HomelandFlavorCache s_cache = { NULL, NULL, -1, -1 };
 		const void* pKey = GC.GetGameBuildings();
 		const int iNumFlavors = GC.getNumFlavorTypes();
 		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
-		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+		if (s_cache.iGeneration != GC.getInfoCacheGeneration() || s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
 		{
 			s_cache.eDefense          = NO_FLAVOR;
 			s_cache.eOffense          = NO_FLAVOR;
@@ -77,6 +78,7 @@ namespace
 			s_cache.pDBKey = pKey;
 			s_cache.pFirstFlavor = pFirstFlavor;
 			s_cache.iNumFlavors = iNumFlavors;
+			s_cache.iGeneration = GC.getInfoCacheGeneration();
 		}
 		return s_cache;
 	}

@@ -1,0 +1,183 @@
+diff --git a/CvGlobals.cpp b/CvGlobals.cpp
+index 163e687..9bfc515 100644
+--- a/CvGlobals.cpp
++++ b/CvGlobals.cpp
+@@ -69,6 +69,14 @@ CvGlobals gGlobals;
+ //
+ // CONSTRUCTOR
+ //
++// Bumped whenever the game database data is (re)built or released, so caches derived from it never survive a reload
++static int s_iInfoCacheGeneration = 0;
++
++int CvGlobals::getInfoCacheGeneration() const
++{
++	return s_iInfoCacheGeneration;
++}
++
+ CvGlobals::CvGlobals() :
+ 	m_bGraphicsInitialized(false),
+ 	m_bTutorialDisabled(false),
+@@ -2129,6 +2137,8 @@ LONG WINAPI CustomFilter(EXCEPTION_POINTERS *ExceptionInfo)
+ //
+ void CvGlobals::init()
+ {
++	++s_iInfoCacheGeneration;
++
+ #if defined(MOD_DEBUG_MINIDUMP)
+ 	/* Enable our custom exception that will write the minidump for us. */
+ 	SetUnhandledExceptionFilter(CustomFilter);
+@@ -2381,6 +2391,8 @@ void CvGlobals::init()
+ //
+ void CvGlobals::uninit()
+ {
++	++s_iInfoCacheGeneration;
++
+ 	CvPlayerAI::freeStatics();
+ 	CvTeam::freeStatics();
+ 
+@@ -4398,6 +4410,8 @@ bool CvGlobals::GetHexDebugLayerString(CvPlot* pkPlot, const char* szLayerName,
+ 
+ void CvGlobals::cacheGlobals()
+ {
++	++s_iInfoCacheGeneration;
++
+ 	// -- ints --
+ 
+ 	m_iAI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD = getDefineINT("AI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD");
+diff --git a/CvGlobals.h b/CvGlobals.h
+index cc18114..521900e 100644
+--- a/CvGlobals.h
++++ b/CvGlobals.h
+@@ -443,6 +443,8 @@ public:
+ 	std::vector<CvBuildingEntry*>& getBuildingInfo();
+ 	_Ret_maybenull_ CvBuildingEntry* getBuildingInfo(BuildingTypes eBuildingNum);
+ 	CvBuildingXMLEntries* GetGameBuildings() const;
++	// Changes every time the game database data is (re)loaded or released. Lookup caches built from that data compare against it.
++	int getInfoCacheGeneration() const;
+ 
+ 	int getNumUnitClassInfos();
+ 	std::vector<CvUnitClassInfo*>& getUnitClassInfo();
+diff --git a/CvHomelandAI.cpp b/CvHomelandAI.cpp
+index 741c76b..17e7e7b 100644
+--- a/CvHomelandAI.cpp
++++ b/CvHomelandAI.cpp
+@@ -33,6 +33,7 @@ namespace
+ 		const void* pDBKey;
+ 		const void* pFirstFlavor;
+ 		int iNumFlavors;
++		int iGeneration;
+ 		FlavorTypes eDefense;
+ 		FlavorTypes eOffense;
+ 		FlavorTypes eExpansion;
+@@ -46,11 +47,11 @@ namespace
+ 
+ 	static inline const HomelandFlavorCache& GetHomelandFlavorCache()
+ 	{
+-		static HomelandFlavorCache s_cache = { NULL, NULL, -1 };
++		static HomelandFlavorCache s_cache = { NULL, NULL, -1, -1 };
+ 		const void* pKey = GC.GetGameBuildings();
+ 		const int iNumFlavors = GC.getNumFlavorTypes();
+ 		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
+-		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
++		if (s_cache.iGeneration != GC.getInfoCacheGeneration() || s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+ 		{
+ 			s_cache.eDefense          = NO_FLAVOR;
+ 			s_cache.eOffense          = NO_FLAVOR;
+@@ -77,6 +78,7 @@ namespace
+ 			s_cache.pDBKey = pKey;
+ 			s_cache.pFirstFlavor = pFirstFlavor;
+ 			s_cache.iNumFlavors = iNumFlavors;
++			s_cache.iGeneration = GC.getInfoCacheGeneration();
+ 		}
+ 		return s_cache;
+ 	}
+diff --git a/CvMilitaryAI.cpp b/CvMilitaryAI.cpp
+index ffe85ec..6e27bb4 100644
+--- a/CvMilitaryAI.cpp
++++ b/CvMilitaryAI.cpp
+@@ -30,6 +30,7 @@ namespace
+ 		const void* pDBKey;
+ 		const void* pFirstFlavor;
+ 		int iNumFlavors;
++		int iGeneration;
+ 		FlavorTypes eFlavorNaval;
+ 		FlavorTypes eFlavorOffense;
+ 		FlavorTypes eFlavorDefense;
+@@ -46,11 +47,11 @@ namespace
+ 
+ 	static inline const MilitaryInfoCache& GetMilitaryInfoCache()
+ 	{
+-		static MilitaryInfoCache s_cache = { NULL, NULL, -1 };
++		static MilitaryInfoCache s_cache = { NULL, NULL, -1, -1 };
+ 		const void* pKey = GC.GetGameBuildings();
+ 		const int iNumFlavors = GC.getNumFlavorTypes();
+ 		const void* pFirstFlavor = (iNumFlavors > 0) ? (const void*)&GC.getFlavorTypes((FlavorTypes)0) : NULL;
+-		if (s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
++		if (s_cache.iGeneration != GC.getInfoCacheGeneration() || s_cache.pDBKey != pKey || s_cache.iNumFlavors != iNumFlavors || s_cache.pFirstFlavor != pFirstFlavor)
+ 		{
+ 			s_cache.eFlavorNaval     = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_NAVAL");
+ 			s_cache.eFlavorOffense   = (FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE");
+@@ -67,6 +68,7 @@ namespace
+ 			s_cache.pDBKey = pKey;
+ 			s_cache.pFirstFlavor = pFirstFlavor;
+ 			s_cache.iNumFlavors = iNumFlavors;
++			s_cache.iGeneration = GC.getInfoCacheGeneration();
+ 		}
+ 		return s_cache;
+ 	}
+@@ -2634,12 +2636,14 @@ void CvMilitaryAI::UpdateMilitaryStrategies()
+ 				// Strategy kinds are looked up once per strategy table (cached) instead of building a CvString and doing up to 25 string compares per strategy
+ 				CvMilitaryAIStrategyXMLEntries* pMilStrats = GetMilitaryAIStrategies();
+ 				const int iNumMilStrats = pMilStrats->GetNumMilitaryAIStrategies();
++				static int s_iCachedGenMilStrats = -1;
+ 				static int s_iCachedNumMilStrats = -1;
+ 				static CvMilitaryAIStrategyXMLEntry* s_pCachedMilStrat0 = NULL;
+ 				static std::vector<int> s_aiMilStratKind;
+ 				CvMilitaryAIStrategyXMLEntry* pMil0 = (iNumMilStrats > 0) ? pMilStrats->GetEntry(0) : NULL;
+-				if(s_iCachedNumMilStrats != iNumMilStrats || s_pCachedMilStrat0 != pMil0)
++				if(s_iCachedGenMilStrats != GC.getInfoCacheGeneration() || s_iCachedNumMilStrats != iNumMilStrats || s_pCachedMilStrat0 != pMil0)
+ 				{
++					s_iCachedGenMilStrats = GC.getInfoCacheGeneration();
+ 					s_iCachedNumMilStrats = iNumMilStrats;
+ 					s_pCachedMilStrat0 = pMil0;
+ 					s_aiMilStratKind.assign(iNumMilStrats, 0);
+diff --git a/CvUnit.cpp b/CvUnit.cpp
+index 7d797ec..e38461b 100644
+--- a/CvUnit.cpp
++++ b/CvUnit.cpp
+@@ -11598,13 +11598,15 @@ SpecialUnitTypes CvUnit::getSpecialUnitType() const
+ bool CvUnit::IsGreatPerson() const
+ {
+ 	// Cache the DB lookup for SPECIALUNIT_PEOPLE (this is called very often); refresh if the info table changed
++	static int s_iCachedGenSpecialUnits = -1;
+ 	static int s_iCachedNumSpecialUnits = -1;
+ 	static const void* s_pCachedFirstSpecialUnitInfo = NULL;
+ 	static SpecialUnitTypes s_eSpecialUnitGreatPerson = NO_SPECIALUNIT;
+ 	const int iNumSpecial = GC.getNumSpecialUnitInfos();
+ 	const void* pFirstSpecialUnitInfo = (iNumSpecial > 0) ? (const void*)GC.getSpecialUnitInfo((SpecialUnitTypes)0) : NULL;
+-	if(s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
++	if(s_iCachedGenSpecialUnits != GC.getInfoCacheGeneration() || s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
+ 	{
++		s_iCachedGenSpecialUnits = GC.getInfoCacheGeneration();
+ 		s_iCachedNumSpecialUnits = iNumSpecial;
+ 		s_pCachedFirstSpecialUnitInfo = pFirstSpecialUnitInfo;
+ 		s_eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
+@@ -12266,6 +12268,7 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
+ 	// Zen5 Wave 21: DB-keyed per-UnitType required strategic resources cache.
+ 	// ~75% of unit types require 0 strategic resources (instant O(1) return);
+ 	// remaining ~25% inspect only their 1-2 required resources instead of all 45.
++	static int s_iCachedGenUnitReq = -1;
+ 	static int s_iCachedNumUnits = -1;
+ 	static int s_iCachedNumRes = -1;
+ 	static const void* s_pCachedFirstUnitInfo = NULL;
+@@ -12273,8 +12276,9 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
+ 	const int iNumUnits = GC.getNumUnitInfos();
+ 	const int iNumRes = GC.getNumResourceInfos();
+ 	const void* pFirstUnitInfo = (iNumUnits > 0) ? (const void*)GC.getUnitInfo((UnitTypes)0) : NULL;
+-	if(s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
++	if(s_iCachedGenUnitReq != GC.getInfoCacheGeneration() || s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
+ 	{
++		s_iCachedGenUnitReq = GC.getInfoCacheGeneration();
+ 		s_iCachedNumUnits = iNumUnits;
+ 		s_iCachedNumRes = iNumRes;
+ 		s_pCachedFirstUnitInfo = pFirstUnitInfo;

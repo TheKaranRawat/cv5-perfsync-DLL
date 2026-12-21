@@ -443,6 +443,8 @@ public:
 	std::vector<CvBuildingEntry*>& getBuildingInfo();
 	_Ret_maybenull_ CvBuildingEntry* getBuildingInfo(BuildingTypes eBuildingNum);
 	CvBuildingXMLEntries* GetGameBuildings() const;
+	// Changes every time the game database data is (re)loaded or released. Lookup caches built from that data compare against it.
+	int getInfoCacheGeneration() const;
 
 	int getNumUnitClassInfos();
 	std::vector<CvUnitClassInfo*>& getUnitClassInfo();

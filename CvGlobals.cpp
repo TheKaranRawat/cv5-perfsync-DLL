@@ -69,6 +69,14 @@ CvGlobals gGlobals;
 //
 // CONSTRUCTOR
 //
+// Bumped whenever the game database data is (re)built or released, so caches derived from it never survive a reload
+static int s_iInfoCacheGeneration = 0;
+
+int CvGlobals::getInfoCacheGeneration() const
+{
+	return s_iInfoCacheGeneration;
+}
+
 CvGlobals::CvGlobals() :
 	m_bGraphicsInitialized(false),
 	m_bTutorialDisabled(false),
@@ -2129,6 +2137,8 @@ LONG WINAPI CustomFilter(EXCEPTION_POINTERS *ExceptionInfo)
 //
 void CvGlobals::init()
 {
+	++s_iInfoCacheGeneration;
+
 #if defined(MOD_DEBUG_MINIDUMP)
 	/* Enable our custom exception that will write the minidump for us. */
 	SetUnhandledExceptionFilter(CustomFilter);
@@ -2381,6 +2391,8 @@ void CvGlobals::init()
 //
 void CvGlobals::uninit()
 {
+	++s_iInfoCacheGeneration;
+
 	CvPlayerAI::freeStatics();
 	CvTeam::freeStatics();
 
@@ -4398,6 +4410,8 @@ bool CvGlobals::GetHexDebugLayerString(CvPlot* pkPlot, const char* szLayerName, 
 
 void CvGlobals::cacheGlobals()
 {
+	++s_iInfoCacheGeneration;
+
 	// -- ints --
 
 	m_iAI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD = getDefineINT("AI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD");

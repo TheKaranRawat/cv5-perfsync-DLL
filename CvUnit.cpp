@@ -11598,13 +11598,15 @@ SpecialUnitTypes CvUnit::getSpecialUnitType() const
 bool CvUnit::IsGreatPerson() const
 {
 	// Cache the DB lookup for SPECIALUNIT_PEOPLE (this is called very often); refresh if the info table changed
+	static int s_iCachedGenSpecialUnits = -1;
 	static int s_iCachedNumSpecialUnits = -1;
 	static const void* s_pCachedFirstSpecialUnitInfo = NULL;
 	static SpecialUnitTypes s_eSpecialUnitGreatPerson = NO_SPECIALUNIT;
 	const int iNumSpecial = GC.getNumSpecialUnitInfos();
 	const void* pFirstSpecialUnitInfo = (iNumSpecial > 0) ? (const void*)GC.getSpecialUnitInfo((SpecialUnitTypes)0) : NULL;
-	if(s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
+	if(s_iCachedGenSpecialUnits != GC.getInfoCacheGeneration() || s_iCachedNumSpecialUnits != iNumSpecial || s_pCachedFirstSpecialUnitInfo != pFirstSpecialUnitInfo)
 	{
+		s_iCachedGenSpecialUnits = GC.getInfoCacheGeneration();
 		s_iCachedNumSpecialUnits = iNumSpecial;
 		s_pCachedFirstSpecialUnitInfo = pFirstSpecialUnitInfo;
 		s_eSpecialUnitGreatPerson = (SpecialUnitTypes) GC.getInfoTypeForString("SPECIALUNIT_PEOPLE");
@@ -12266,6 +12268,7 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
 	// Zen5 Wave 21: DB-keyed per-UnitType required strategic resources cache.
 	// ~75% of unit types require 0 strategic resources (instant O(1) return);
 	// remaining ~25% inspect only their 1-2 required resources instead of all 45.
+	static int s_iCachedGenUnitReq = -1;
 	static int s_iCachedNumUnits = -1;
 	static int s_iCachedNumRes = -1;
 	static const void* s_pCachedFirstUnitInfo = NULL;
@@ -12273,8 +12276,9 @@ int CvUnit::GetStrategicResourceCombatPenalty() const
 	const int iNumUnits = GC.getNumUnitInfos();
 	const int iNumRes = GC.getNumResourceInfos();
 	const void* pFirstUnitInfo = (iNumUnits > 0) ? (const void*)GC.getUnitInfo((UnitTypes)0) : NULL;
-	if(s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
+	if(s_iCachedGenUnitReq != GC.getInfoCacheGeneration() || s_iCachedNumUnits != iNumUnits || s_iCachedNumRes != iNumRes || s_pCachedFirstUnitInfo != pFirstUnitInfo)
 	{
+		s_iCachedGenUnitReq = GC.getInfoCacheGeneration();
 		s_iCachedNumUnits = iNumUnits;
 		s_iCachedNumRes = iNumRes;
 		s_pCachedFirstUnitInfo = pFirstUnitInfo;

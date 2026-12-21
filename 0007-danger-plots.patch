@@ -1,0 +1,104 @@
+diff --git a/CvDangerPlots.cpp b/CvDangerPlots.cpp
+index a5b197f..bfae233 100644
+--- a/CvDangerPlots.cpp
++++ b/CvDangerPlots.cpp
+@@ -135,6 +135,14 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 				continue;
+ 			}
+ 
++			// The base combat strength does not change while we do this, so ask for it once per unit instead of once per plot.
++			// AssignUnitDangerValue() does nothing for units without any, so they do not need the plot scan below at all.
++			const int iBaseCombatStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
++			if(iBaseCombatStrength <= 0)
++			{
++				continue;
++			}
++
+ 			int iRange = pLoopUnit->baseMoves();
+ 			if(pLoopUnit->canRangeStrike())
+ 			{
+@@ -142,7 +150,7 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 			}
+ 
+ 			CvPlot* pUnitPlot = pLoopUnit->plot();
+-			AssignUnitDangerValue(pLoopUnit, pUnitPlot);
++			AssignUnitDangerValue(pLoopUnit, pUnitPlot, iBaseCombatStrength);
+ 			CvPlot* pLoopPlot = NULL;
+ 
+ 			for(int iDX = -(iRange); iDX <= iRange; iDX++)
+@@ -166,7 +174,7 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 						continue;
+ 					}
+ 
+-					AssignUnitDangerValue(pLoopUnit, pLoopPlot);
++					AssignUnitDangerValue(pLoopUnit, pLoopPlot, iBaseCombatStrength);
+ 				}
+ 			}
+ 		}
+@@ -185,8 +193,10 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ #else
+ 			int iRange = GC.getCITY_ATTACK_RANGE();
+ #endif
++			// The city strength is the same for every plot in range, so compute it once per city
++			const int iCityStrength = pLoopCity->getStrengthValue();
+ 			CvPlot* pCityPlot = pLoopCity->plot();
+-			AssignCityDangerValue(pLoopCity, pCityPlot);
++			AssignCityDangerValue(pLoopCity, pCityPlot, iCityStrength);
+ 			CvPlot* pLoopPlot = NULL;
+ 
+ 			for(int iDX = -(iRange); iDX <= iRange; iDX++)
+@@ -199,7 +209,7 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 						continue;
+ 					}
+ 
+-					AssignCityDangerValue(pLoopCity, pLoopPlot);
++					AssignCityDangerValue(pLoopCity, pLoopPlot, iCityStrength);
+ 				}
+ 			}
+ 		}
+@@ -619,7 +629,7 @@ bool CvDangerPlots::ShouldIgnoreCitadel(CvPlot* pCitadelPlot, bool bIgnoreVisibi
+ 
+ //	-----------------------------------------------------------------------------------------------
+ /// Contains the calculations to do the danger value for the plot according to the unit
+-void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot)
++void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot, int iBaseCombatStrength)
+ {
+ 	// MAJIK NUMBARS TO MOVE TO XML
+ #if defined(MOD_AI_SMART_V3)
+@@ -627,7 +637,7 @@ void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot)
+ #endif
+ 
+ 	int iCombatValueCalc = 100;
+-	int iBaseUnitCombatValue = pUnit->GetBaseCombatStrengthConsideringDamage() * iCombatValueCalc;
++	int iBaseUnitCombatValue = ((iBaseCombatStrength >= 0) ? iBaseCombatStrength : pUnit->GetBaseCombatStrengthConsideringDamage()) * iCombatValueCalc;
+ 	// Combat capable?  If not, the calculations will always result in 0, so just skip it.
+ 	if(iBaseUnitCombatValue > 0)
+ 	{
+@@ -715,9 +725,9 @@ void CvDangerPlots::AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot)
+ 
+ //	-----------------------------------------------------------------------------------------------
+ /// Contains the calculations to do the danger value for the plot according to the city
+-void CvDangerPlots::AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot)
++void CvDangerPlots::AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot, int iCityStrength)
+ {
+-	int iCombatValue = pCity->getStrengthValue();
++	int iCombatValue = (iCityStrength >= 0) ? iCityStrength : pCity->getStrengthValue();
+ 	iCombatValue = ModifyDangerByRelationship(pCity->getOwner(), pPlot, iCombatValue);
+ 	AddDanger(pPlot->getX(), pPlot->getY(), iCombatValue, false);
+ }
+diff --git a/CvDangerPlots.h b/CvDangerPlots.h
+index 0d0fcd3..d4c0a02 100644
+--- a/CvDangerPlots.h
++++ b/CvDangerPlots.h
+@@ -41,8 +41,9 @@ public:
+ 	bool ShouldIgnoreUnit(CvUnit* pUnit, bool bIgnoreVisibility = false);
+ 	bool ShouldIgnoreCity(CvCity* pCity, bool bIgnoreVisibility = false);
+ 	bool ShouldIgnoreCitadel(CvPlot* pCitadelPlot, bool bIgnoreVisibility = false);
+-	void AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot);
+-	void AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot);
++	// iBaseCombatStrength / iCityStrength: pass the (per unit / per city constant) strength when the caller already has it, otherwise it is computed here
++	void AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot, int iBaseCombatStrength = -1);
++	void AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot, int iCityStrength = -1);
+ 
+ 	void SetDirty();
+ 	bool IsDirty() const

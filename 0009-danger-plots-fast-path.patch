@@ -1,0 +1,336 @@
+diff --git a/CvDangerPlots.cpp b/CvDangerPlots.cpp
+index bfae233..8e35d6e 100644
+--- a/CvDangerPlots.cpp
++++ b/CvDangerPlots.cpp
+@@ -95,6 +95,15 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 
+ 	CvPlayer& thisPlayer = GET_PLAYER(m_ePlayer);
+ 	TeamTypes thisTeam = thisPlayer.getTeam();
++	const CvTeam& kThisTeam = GET_TEAM(thisTeam);
++	CvIgnoreUnitsPathFinder& kPathFinder = GC.getIgnoreUnitsPathFinder();
++
++	// With Smart AI v3 enabled AssignUnitDangerValue() works differently (distance penalties, range strike shortcuts), so keep using it then
++#if defined(MOD_AI_SMART_V3)
++	const bool bFastUnitPath = !MOD_AI_SMART_V3;
++#else
++	const bool bFastUnitPath = true;
++#endif
+ 
+ 	// for each opposing civ
+ 	for(int iPlayer = 0; iPlayer < MAX_PLAYERS; iPlayer++)
+@@ -125,56 +134,241 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ 			continue;
+ 		}
+ 
+-		//for each unit
+-		int iLoop;
+-		CvUnit* pLoopUnit = NULL;
+-		for(pLoopUnit = loopPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = loopPlayer.nextUnit(&iLoop))
++		// Relationship between us and this player. It is the same for every unit and city of the player, so work it out once
++		// instead of once per plot in IsDangerByRelationshipZero() / ModifyDangerByRelationship():
++		//   bIgnoreInOwnTerr: danger in plots we own is zeroed
++		//   bApplyFloatMod  : danger is scaled by fRelMod (a modifier of 0 zeroes everything)
++		bool bIgnoreInOwnTerr = false;
++		bool bApplyFloatMod = false;
++		float fRelMod = 1.0f;
++		if(!kThisTeam.isAtWar(eTeam))
+ 		{
+-			if(ShouldIgnoreUnit(pLoopUnit, bIgnoreVisibility))
++			// (a human evaluator was already skipped above)
++			if(thisPlayer.isMinorCiv())
+ 			{
+-				continue;
++				bIgnoreInOwnTerr = true;
+ 			}
+-
+-			// The base combat strength does not change while we do this, so ask for it once per unit instead of once per plot.
+-			// AssignUnitDangerValue() does nothing for units without any, so they do not need the plot scan below at all.
+-			const int iBaseCombatStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
+-			if(iBaseCombatStrength <= 0)
++			else if(!loopPlayer.isMinorCiv())
+ 			{
+-				continue;
++				switch(thisPlayer.GetDiplomacyAI()->GetMajorCivApproach(ePlayer, /*bHideTrueFeelings*/ false))
++				{
++				case MAJOR_CIV_APPROACH_WAR:
++					fRelMod = m_fMajorWarMod;
++					bApplyFloatMod = true;
++					break;
++				case MAJOR_CIV_APPROACH_HOSTILE:
++					fRelMod = m_fMajorHostileMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MAJOR_CIV_APPROACH_DECEPTIVE:
++					fRelMod = m_fMajorDeceptiveMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MAJOR_CIV_APPROACH_GUARDED:
++					fRelMod = m_fMajorGuardedMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MAJOR_CIV_APPROACH_AFRAID:
++					fRelMod = m_fMajorAfraidMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MAJOR_CIV_APPROACH_FRIENDLY:
++					fRelMod = m_fMajorFriendlyMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MAJOR_CIV_APPROACH_NEUTRAL:
++					fRelMod = m_fMajorNeutralMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				}
++			}
++			else
++			{
++				switch(thisPlayer.GetDiplomacyAI()->GetMinorCivApproach(ePlayer))
++				{
++				case MINOR_CIV_APPROACH_IGNORE:
++					fRelMod = m_fMinorNeutralrMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MINOR_CIV_APPROACH_FRIENDLY:
++					fRelMod = m_fMinorFriendlyMod;
++					bApplyFloatMod = true;
++					bIgnoreInOwnTerr = true;
++					break;
++				case MINOR_CIV_APPROACH_BULLY:
++					fRelMod = m_fMinorBullyMod;
++					bApplyFloatMod = true;
++					break;
++				case MINOR_CIV_APPROACH_CONQUEST:
++					fRelMod = m_fMinorConquestMod;
++					bApplyFloatMod = true;
++					break;
++				}
+ 			}
+ 
+-			int iRange = pLoopUnit->baseMoves();
+-			if(pLoopUnit->canRangeStrike())
++			// A modifier of 0 means every value from this player ends up as 0
++			if(bApplyFloatMod && fRelMod == 0.0f)
+ 			{
+-				iRange += pLoopUnit->GetRange();
++				continue;
+ 			}
++		}
+ 
+-			CvPlot* pUnitPlot = pLoopUnit->plot();
+-			AssignUnitDangerValue(pLoopUnit, pUnitPlot, iBaseCombatStrength);
+-			CvPlot* pLoopPlot = NULL;
++		int iLoop;
++		CvUnit* pLoopUnit = NULL;
+ 
+-			for(int iDX = -(iRange); iDX <= iRange; iDX++)
++		if(bFastUnitPath)
++		{
++			// for each unit (same results as AssignUnitDangerValue() with the Smart AI v3 changes switched off)
++			for(pLoopUnit = loopPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = loopPlayer.nextUnit(&iLoop))
+ 			{
+-				for(int iDY = -(iRange); iDY <= iRange; iDY++)
++				if(ShouldIgnoreUnit(pLoopUnit, bIgnoreVisibility))
+ 				{
+-					pLoopPlot = plotXYWithRangeCheck(pUnitPlot->getX(), pUnitPlot->getY(), iDX, iDY, iRange);
+-					if(!pLoopPlot || pLoopPlot == pUnitPlot)
++					continue;
++				}
++
++				// Units without any base combat strength never create danger
++				const int iBaseCombatStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
++				if(iBaseCombatStrength <= 0)
++				{
++					continue;
++				}
++				const int iBaseUnitCombatValue = iBaseCombatStrength * 100;
++
++				const bool bCanRangeStrike = pLoopUnit->canRangeStrike();
++				int iRange = pLoopUnit->baseMoves();
++				if(bCanRangeStrike)
++				{
++					iRange += pLoopUnit->GetRange();
++				}
++
++				CvPlot* pUnitPlot = pLoopUnit->plot();
++				const int iUnitX = pUnitPlot->getX();
++				const int iUnitY = pUnitPlot->getY();
++				bool bFinderReady = false;
++
++				// The unit's own plot
++				if(!(bIgnoreInOwnTerr && pUnitPlot->getOwner() == m_ePlayer))
++				{
++					kPathFinder.SetData(pLoopUnit);
++					bFinderReady = true;
++					if(kPathFinder.GeneratePath(iUnitX, iUnitY, iUnitX, iUnitY, 0, true /*bReuse*/))
+ 					{
+-						continue;
++						CvAStarNode* pNode = kPathFinder.GetLastNode();
++						const int iTurnsAway = max(pNode->m_iData2, 1);
++						int iUnitCombatValue = iBaseUnitCombatValue / iTurnsAway;
++						if(bApplyFloatMod)
++						{
++							iUnitCombatValue = (int)(iUnitCombatValue * fRelMod);
++						}
++						AddDanger(iUnitX, iUnitY, iUnitCombatValue, iTurnsAway <= 1);
+ 					}
++				}
+ 
+-#if defined(MOD_AI_SMART_V3)
+-					bool bContinue = !pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrikeAt(pLoopPlot->getX(),pLoopPlot->getY());
+-					if (MOD_AI_SMART_V3) bContinue = !pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrike();
+-					if(bContinue)
+-#else
+-					if(!pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrikeAt(pLoopPlot->getX(),pLoopPlot->getY()))
+-#endif
++				for(int iDX = -(iRange); iDX <= iRange; iDX++)
++				{
++					for(int iDY = -(iRange); iDY <= iRange; iDY++)
+ 					{
+-						continue;
++						CvPlot* pLoopPlot = plotXYWithRangeCheck(iUnitX, iUnitY, iDX, iDY, iRange);
++						if(!pLoopPlot || pLoopPlot == pUnitPlot)
++						{
++							continue;
++						}
++
++						// Danger in our own territory would be zeroed anyway
++						if(bIgnoreInOwnTerr && pLoopPlot->getOwner() == m_ePlayer)
++						{
++							continue;
++						}
++
++						const int iPlotX = pLoopPlot->getX();
++						const int iPlotY = pLoopPlot->getY();
++						if(!pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && (!bCanRangeStrike || !pLoopUnit->canRangeStrikeAt(iPlotX, iPlotY)))
++						{
++							continue;
++						}
++
++						// The pathfinder only needs to know the unit once (it only restarts its search when the unit changes)
++						if(!bFinderReady)
++						{
++							kPathFinder.SetData(pLoopUnit);
++							bFinderReady = true;
++						}
++
++						// can the unit actually walk there
++						if(!kPathFinder.GeneratePath(iUnitX, iUnitY, iPlotX, iPlotY, 0, true /*bReuse*/))
++						{
++							continue;
++						}
++
++						CvAStarNode* pNode = kPathFinder.GetLastNode();
++						const int iTurnsAway = max(pNode->m_iData2, 1);
++						int iUnitCombatValue = iBaseUnitCombatValue / iTurnsAway;
++						if(bApplyFloatMod)
++						{
++							iUnitCombatValue = (int)(iUnitCombatValue * fRelMod);
++						}
++						AddDanger(iPlotX, iPlotY, iUnitCombatValue, iTurnsAway <= 1);
+ 					}
++				}
++			}
++		}
++		else
++		{
++			for(pLoopUnit = loopPlayer.firstUnit(&iLoop); pLoopUnit != NULL; pLoopUnit = loopPlayer.nextUnit(&iLoop))
++			{
++				if(ShouldIgnoreUnit(pLoopUnit, bIgnoreVisibility))
++				{
++					continue;
++				}
+ 
+-					AssignUnitDangerValue(pLoopUnit, pLoopPlot, iBaseCombatStrength);
++				// The base combat strength does not change while we do this, so ask for it once per unit instead of once per plot.
++				// AssignUnitDangerValue() does nothing for units without any, so they do not need the plot scan below at all.
++				const int iBaseCombatStrength = pLoopUnit->GetBaseCombatStrengthConsideringDamage();
++				if(iBaseCombatStrength <= 0)
++				{
++					continue;
++				}
++
++				int iRange = pLoopUnit->baseMoves();
++				if(pLoopUnit->canRangeStrike())
++				{
++					iRange += pLoopUnit->GetRange();
++				}
++
++				CvPlot* pUnitPlot = pLoopUnit->plot();
++				AssignUnitDangerValue(pLoopUnit, pUnitPlot, iBaseCombatStrength);
++				CvPlot* pLoopPlot = NULL;
++
++				for(int iDX = -(iRange); iDX <= iRange; iDX++)
++				{
++					for(int iDY = -(iRange); iDY <= iRange; iDY++)
++					{
++						pLoopPlot = plotXYWithRangeCheck(pUnitPlot->getX(), pUnitPlot->getY(), iDX, iDY, iRange);
++						if(!pLoopPlot || pLoopPlot == pUnitPlot)
++						{
++							continue;
++						}
++
++	#if defined(MOD_AI_SMART_V3)
++						bool bContinue = !pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrikeAt(pLoopPlot->getX(),pLoopPlot->getY());
++						if (MOD_AI_SMART_V3) bContinue = !pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrike();
++						if(bContinue)
++	#else
++						if(!pLoopUnit->canMoveOrAttackInto(*pLoopPlot) && !pLoopUnit->canRangeStrikeAt(pLoopPlot->getX(),pLoopPlot->getY()))
++	#endif
++						{
++							continue;
++						}
++
++						AssignUnitDangerValue(pLoopUnit, pLoopPlot, iBaseCombatStrength);
++					}
+ 				}
+ 			}
+ 		}
+@@ -193,23 +387,36 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
+ #else
+ 			int iRange = GC.getCITY_ATTACK_RANGE();
+ #endif
+-			// The city strength is the same for every plot in range, so compute it once per city
++			// Same value for every plot in range: city strength, scaled by the relationship (see AssignCityDangerValue())
+ 			const int iCityStrength = pLoopCity->getStrengthValue();
++			const int iCityDanger = bApplyFloatMod ? (int)(iCityStrength * fRelMod) : iCityStrength;
++			if(iCityDanger <= 0)
++			{
++				continue;
++			}
++
+ 			CvPlot* pCityPlot = pLoopCity->plot();
+-			AssignCityDangerValue(pLoopCity, pCityPlot, iCityStrength);
+-			CvPlot* pLoopPlot = NULL;
++			const int iCityX = pCityPlot->getX();
++			const int iCityY = pCityPlot->getY();
++			if(!(bIgnoreInOwnTerr && pCityPlot->getOwner() == m_ePlayer))
++			{
++				AddDanger(iCityX, iCityY, iCityDanger, false);
++			}
+ 
+ 			for(int iDX = -(iRange); iDX <= iRange; iDX++)
+ 			{
+ 				for(int iDY = -(iRange); iDY <= iRange; iDY++)
+ 				{
+-					pLoopPlot = plotXYWithRangeCheck(pCityPlot->getX(), pCityPlot->getY(), iDX, iDY, iRange);
++					CvPlot* pLoopPlot = plotXYWithRangeCheck(iCityX, iCityY, iDX, iDY, iRange);
+ 					if(!pLoopPlot)
+ 					{
+ 						continue;
+ 					}
+ 
+-					AssignCityDangerValue(pLoopCity, pLoopPlot, iCityStrength);
++					if(!(bIgnoreInOwnTerr && pLoopPlot->getOwner() == m_ePlayer))
++					{
++						AddDanger(pLoopPlot->getX(), pLoopPlot->getY(), iCityDanger, false);
++					}
+ 				}
+ 			}
+ 		}

@@ -41,8 +41,9 @@ public:
 	bool ShouldIgnoreUnit(CvUnit* pUnit, bool bIgnoreVisibility = false);
 	bool ShouldIgnoreCity(CvCity* pCity, bool bIgnoreVisibility = false);
 	bool ShouldIgnoreCitadel(CvPlot* pCitadelPlot, bool bIgnoreVisibility = false);
-	void AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot);
-	void AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot);
+	// iBaseCombatStrength / iCityStrength: pass the (per unit / per city constant) strength when the caller already has it, otherwise it is computed here
+	void AssignUnitDangerValue(CvUnit* pUnit, CvPlot* pPlot, int iBaseCombatStrength = -1);
+	void AssignCityDangerValue(CvCity* pCity, CvPlot* pPlot, int iCityStrength = -1);
 
 	void SetDirty();
 	bool IsDirty() const
