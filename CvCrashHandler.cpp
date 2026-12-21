@@ -19,7 +19,7 @@
 // ---- Settings ---------------------------------------------------------------------------
 // 1 = also write a CrashDump_<timestamp>.dmp next to the log (tens of MB each, but lets you open
 //     the crash in Visual Studio and inspect variables). 0 = text log only.
-#define CRASH_WRITE_MINIDUMP 0
+#define CRASH_WRITE_MINIDUMP 1
 
 // Where players should send the screenshot of the crash popup.
 // Put your Discord invite link in CRASH_SUPPORT_LINK (leave it "" to show only the name).
@@ -504,13 +504,22 @@ static void WriteStackTrace(FILE *f, EXCEPTION_POINTERS *ep, DWORD crashedTid)
 	WriteDllCallersFromStack(f, proc, ep);
 }
 
+static void RotateDumps()
+{
+	char p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
+	BuildPath(p1, sizeof(p1), "Crash1.dmp");
+	BuildPath(p2, sizeof(p2), "Crash2.dmp");
+	BuildPath(p3, sizeof(p3), "Crash3.dmp");
+
+	MoveFileExA(p2, p3, MOVEFILE_REPLACE_EXISTING);
+	MoveFileExA(p1, p2, MOVEFILE_REPLACE_EXISTING);
+}
+
 static void WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, const char *stamp, FILE *log)
 {
-	char name[64];
-	_snprintf(name, sizeof(name), "CrashDump_%s.dmp", stamp);
-	name[sizeof(name) - 1] = 0;
+	RotateDumps();
 	char path[MAX_PATH];
-	BuildPath(path, sizeof(path), name);
+	BuildPath(path, sizeof(path), "Crash1.dmp");
 
 	HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (h == INVALID_HANDLE_VALUE)
