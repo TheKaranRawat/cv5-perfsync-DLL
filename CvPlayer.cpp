@@ -18801,6 +18801,16 @@ void CvPlayer::setTurnActive(bool bNewValue, bool bDoTurn)
 	if(isTurnActive() != bNewValue)
 	{
 		m_bTurnActive = bNewValue;
+
+		if (bNewValue && GC.getGame().isFirstActivationOfPlayersAfterLoad())
+		{
+			if (isHuman() && isAlive() && isSimultaneousTurns() && isLocalPlayer())
+			{
+				if (gDLL->HasReceivedTurnComplete(GetID()))
+					gDLL->sendTurnUnready();
+			}
+		}
+
 		DLLUI->PublishEndTurnDirty();
 
 		CvGame& kGame = GC.getGame();

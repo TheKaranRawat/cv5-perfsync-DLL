@@ -393,6 +393,12 @@ void CvGame::init(HandicapTypes eHandicap)
 #endif
 }
 
+
+bool CvGame::isFirstActivationOfPlayersAfterLoad() const
+{
+	return m_firstActivationOfPlayersAfterLoad;
+}
+
 //	--------------------------------------------------------------------------------
 bool CvGame::init2()
 {
@@ -8546,6 +8552,7 @@ void CvGame::updateMoves()
 	// If no AI with an active turn, check humans.
 	if(playersToProcess.empty())
 	{
+		m_firstActivationOfPlayersAfterLoad = activatePlayers && m_lastTurnAICivsProcessed == -1;
 		SetLastTurnAICivsProcessed();
 		if(gDLL->allAICivsProcessedThisTurn())
 		{//everyone is finished processing the AI civs.

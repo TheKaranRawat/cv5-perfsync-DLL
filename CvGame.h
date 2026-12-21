@@ -105,6 +105,11 @@ public:
 	int getAdjustedPopulationPercent(VictoryTypes eVictory) const;
 	int getAdjustedLandPercent(VictoryTypes eVictory) const;
 
+	// public
+	bool isFirstActivationOfPlayersAfterLoad() const;
+	// private
+	bool m_firstActivationOfPlayersAfterLoad;
+
 	int countCivPlayersAlive() const;
 	int countCivPlayersEverAlive() const;
 	int countCivTeamsAlive() const;
