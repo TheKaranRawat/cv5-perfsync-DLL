@@ -138,6 +138,11 @@ public:
 
 private:
 
+	// While DoTurn() sets up the AI focus, reallocations requested by the setters are postponed (see RequestReallocation())
+	void RequestReallocation();
+	void FlushPendingReallocation();
+	int GetExcessFoodTimes100ForFocus();
+
 	CvCity* m_pCity;
 
 	bool m_bAutomated;
@@ -149,6 +154,10 @@ private:
 
 	CityAIFocusTypes m_eCityAIFocusTypes;
 	bool m_bForceAvoidGrowth;
+
+	// Transient (never saved): only ever true while CvCityCitizens::DoTurn() is running
+	bool m_bDeferReallocation;
+	bool m_bReallocationPending;
 
 #if defined(MOD_GLOBAL_CITY_WORKING)
 	bool m_pabWorkingPlot[MAX_CITY_PLOTS];

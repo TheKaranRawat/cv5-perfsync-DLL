@@ -1535,17 +1535,22 @@ void CvCity::PreKill()
 
 	clearCombat();
 
-	// Could also be non-garrisoned units here that we need to show
-	CvUnit* pLoopUnit;
-	for(int iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+	// Could also be non-garrisoned units here that we need to show (walk the unit list once)
+	const IDInfo* pCityUnitNode = pPlot->headUnitNode();
+	const PlayerTypes eCityOwner = getOwner();
+	const TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
+	while(pCityUnitNode != NULL)
 	{
-		pLoopUnit = pPlot->getUnitByIndex(iUnitLoop);
-
-		// Only show units that belong to this city's owner - that way we don't show units on EVERY city capture (since the old city is deleted in this case)
-		if(getOwner() == pLoopUnit->getOwner())
+		const IDInfo kUnitInfo = *pCityUnitNode;
+		pCityUnitNode = pPlot->nextUnitNode(pCityUnitNode);
+		if(kUnitInfo.eOwner == eCityOwner)
 		{
-			auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
-			gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(GC.getGame().getActiveTeam(),true) /*bVisible*/);
+			CvUnit* pLoopUnit = ::getUnit(kUnitInfo);
+			if(pLoopUnit != NULL)
+			{
+				auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+				gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(eActiveTeam,true) /*bVisible*/);
+			}
 		}
 	}
 
@@ -10660,8 +10665,10 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
 			GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_AREA", iTempMod);
 	}
 
-	// Player Yield Rate Modifier
-	iTempMod = GET_PLAYER(getOwner()).getYieldRateModifier(eIndex);
+	// Player Yield Rate Modifier (hoist the owner lookup, guard NO_RELIGION)
+	const PlayerTypes eOwner = getOwner();
+	const CvPlayer& kOwner = GET_PLAYER(eOwner);
+	iTempMod = kOwner.getYieldRateModifier(eIndex);
 	iModifier += iTempMod;
 	if(toolTipSink)
 		GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_PLAYER", iTempMod);
@@ -10669,14 +10676,14 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
 	// Player Capital Yield Rate Modifier
 	if(isCapital())
 	{
-		iTempMod = GET_PLAYER(getOwner()).getCapitalYieldRateModifier(eIndex);
+		iTempMod = kOwner.getCapitalYieldRateModifier(eIndex);
 		iModifier += iTempMod;
 		if(toolTipSink)
 			GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_CAPITAL", iTempMod);
 	}
 
 	// Golden Age Yield Modifier
-	if(GET_PLAYER(getOwner()).isGoldenAge())
+	if(kOwner.isGoldenAge())
 	{
 		CvYieldInfo* pYield = GC.getYieldInfo(eIndex);
 		if(pYield)
@@ -10690,7 +10697,7 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
 
 	// Religion Yield Rate Modifier
 	ReligionTypes eMajority = GetCityReligions()->GetReligiousMajority();
-	const CvReligion* pReligion = GC.getGame().GetGameReligions()->GetReligion(eMajority, getOwner());
+	const CvReligion* pReligion = (eMajority != NO_RELIGION) ? GC.getGame().GetGameReligions()->GetReligion(eMajority, eOwner) : NULL;
 	if(pReligion)
 	{
 		int iReligionYieldMaxFollowers = pReligion->m_Beliefs.GetMaxYieldModifierPerFollower(eIndex);
@@ -10846,10 +10853,14 @@ int CvCity::getYieldRateTimes100(YieldTypes eIndex, bool bIgnoreTrade) const
 int CvCity::getBasicYieldRateTimes100(YieldTypes eIndex, bool bIgnoreTrade) const
 {
 #endif
-	// Sum up yield rate
+	// Sum up yield rate (the follower scan is only needed when the religion yield is not zero)
 	int iBaseYield = getBaseYieldRate(eIndex) * 100;
 	iBaseYield += (GetYieldPerPopTimes100(eIndex) * getPopulation());
-	iBaseYield += (GetYieldPerReligionTimes100(eIndex) * GetCityReligions()->GetNumReligionsWithFollowers());
+	const int iYieldPerReligionTimes100 = GetYieldPerReligionTimes100(eIndex);
+	if(iYieldPerReligionTimes100 != 0)
+	{
+		iBaseYield += (iYieldPerReligionTimes100 * GetCityReligions()->GetNumReligionsWithFollowers());
+	}
 
 	int iModifiedYield = iBaseYield * getBaseYieldRateModifier(eIndex);
 	iModifiedYield /= 100;
@@ -16777,8 +16788,9 @@ int CvCity::GetAirStrikeDefenseDamage(const CvUnit* pAttacker, bool bIncludeRand
 void CvCity::DoNearbyEnemy()
 {
 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCity::DoNearbyEnemy, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
-	// Can't actually range strike
-	if(!canRangeStrike())
+	// The only thing this does is send a notification, and CvNotifications::Add() throws away everything for AI players,
+	// so there is no point scanning the surroundings of AI cities. Also can't do anything if the city can't range strike.
+	if(!isHuman() || !canRangeStrike())
 		return;
 
 #if defined(MOD_EVENTS_CITY_BOMBARD)
@@ -16786,6 +16798,9 @@ void CvCity::DoNearbyEnemy()
 #else
 	int iSearchRange = GC.getCITY_ATTACK_RANGE();
 #endif
+	const int iCityX = getX();
+	const int iCityY = getY();
+	const PlayerTypes eOwner = getOwner();
 	CvPlot* pBestPlot = NULL;
 
 	bool bFoundEnemy = false;
@@ -16794,11 +16809,11 @@ void CvCity::DoNearbyEnemy()
 	{
 		for(int iDY = -(iSearchRange); iDY <= iSearchRange && !pBestPlot; iDY++)
 		{
-			CvPlot* pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iSearchRange);
+			CvPlot* pLoopPlot = plotXYWithRangeCheck(iCityX, iCityY, iDX, iDY, iSearchRange);
 
-			if(pLoopPlot != NULL)
+			if(pLoopPlot != NULL && pLoopPlot->headUnitNode() != NULL)
 			{
-				if(pLoopPlot->isVisibleEnemyUnit(getOwner()))
+				if(pLoopPlot->isVisibleEnemyUnit(eOwner))
 				{
 					if(canRangeStrikeAt(pLoopPlot->getX(), pLoopPlot->getY()))
 					{

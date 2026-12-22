@@ -1481,6 +1481,59 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry()
 }
 #endif
 
+// Names of the city strategies that have a trigger test in CvCityStrategyAI::DoTurn(); the position + 1 is the "kind" used by the switch there
+static const char* const s_apszCityStrategyTests[] =
+{
+	"AICITYSTRATEGY_TINY_CITY",
+	"AICITYSTRATEGY_SMALL_CITY",
+	"AICITYSTRATEGY_MEDIUM_CITY",
+	"AICITYSTRATEGY_LARGE_CITY",
+	"AICITYSTRATEGY_LANDLOCKED",
+	"AICITYSTRATEGY_NEED_TILE_IMPROVERS",
+	"AICITYSTRATEGY_WANT_TILE_IMPROVERS",
+	"AICITYSTRATEGY_ENOUGH_TILE_IMPROVERS",
+	"AICITYSTRATEGY_NEED_NAVAL_GROWTH",
+	"AICITYSTRATEGY_NEED_NAVAL_TILE_IMPROVEMENT",
+	"AICITYSTRATEGY_ENOUGH_NAVAL_TILE_IMPROVEMENT",
+	"AICITYSTRATEGY_NEED_IMPROVEMENT_FOOD",
+	"AICITYSTRATEGY_NEED_IMPROVEMENT_PRODUCTION",
+	"AICITYSTRATEGY_HAVE_TRAINING_FACILITY",
+	"AICITYSTRATEGY_CAPITAL_NEED_SETTLER",
+	"AICITYSTRATEGY_CAPITAL_UNDER_THREAT",
+	"AICITYSTRATEGY_FIRST_CULTURE_BUILDING_EMERGENCY",
+	"AICITYSTRATEGY_FIRST_CULTURE_BUILDING",
+	"AICITYSTRATEGY_FIRST_SCIENCE_BUILDING",
+	"AICITYSTRATEGY_FIRST_GOLD_BUILDING",
+	"AICITYSTRATEGY_FIRST_FAITH_BUILDING",
+	"AICITYSTRATEGY_FIRST_PRODUCTION_BUILDING",
+	"AICITYSTRATEGY_UNDER_BLOCKADE",
+	"AICITYSTRATEGY_IS_PUPPET",
+	"AICITYSTRATEGY_MEDIUM_CITY_HIGH_DIFFICULTY",
+	"AICITYSTRATEGY_ORIGINAL_CAPITAL",
+	"AICITYSTRATEGY_RIVER_CITY",
+	"AICITYSTRATEGY_MOUNTAIN_CITY",
+	"AICITYSTRATEGY_FOREST_CITY",
+	"AICITYSTRATEGY_HILL_CITY",
+	"AICITYSTRATEGY_JUNGLE_CITY",
+	"AICITYSTRATEGY_COAST_CITY",
+	"AICITYSTRATEGY_MANY_TECHS_STOLEN",
+	"AICITYSTRATEGY_KEY_SCIENCE_CITY",
+	"AICITYSTRATEGY_GOOD_GP_CITY",
+	"AICITYSTRATEGY_NEED_INTERNATIONAL_LAND_TRADE_ROUTE",
+	"AICITYSTRATEGY_NO_NEED_INTERNATIONAL_LAND_TRADE_ROUTE",
+	"AICITYSTRATEGY_NEED_INTERNATIONAL_SEA_TRADE_ROUTE",
+	"AICITYSTRATEGY_NO_NEED_INTERNATIONAL_SEA_TRADE_ROUTE",
+	"AICITYSTRATEGY_INTERNATIONAL_TRADE_DESTINATION",
+	"AICITYSTRATEGY_INTERNATIONAL_TRADE_ORIGIN",
+	"AICITYSTRATEGY_NEED_CULTURE_BUILDING",
+	"AICITYSTRATEGY_NEED_TOURISM_BUILDING",
+	"AICITYSTRATEGY_GOOD_AIRLIFT_CITY",
+#if defined(MOD_DIPLOMACY_CITYSTATES)
+	"AICITYSTRATEGY_NEED_DIPLOMATS",
+	"AICITYSTRATEGY_NEED_DIPLOMATS_CRITICAL",
+#endif
+};
+
 /// Called every turn to see what CityStrategies this City should using (or not)
 void CvCityStrategyAI::DoTurn()
 {
@@ -1494,8 +1547,42 @@ void CvCityStrategyAI::DoTurn()
 
 	int iCityStrategiesLoop = 0;
 
+	// Work out once per strategy table (not once per city and turn) which trigger test each strategy uses,
+	// instead of building a CvString and comparing it against every name for every strategy
+	CvAICityStrategies* pAllStrategies = GetAICityStrategies();
+	const int iNumCityStrategies = pAllStrategies->GetNumAICityStrategies();
+	static int s_iCachedGeneration = -1;
+	static int s_iCachedNumCityStrats = -1;
+	static const void* s_pCachedCityStrat0 = NULL;
+	static std::vector<int> s_aiCityStratKind;
+	const void* pCityStrat0 = (iNumCityStrategies > 0) ? (const void*)pAllStrategies->GetEntry(0) : NULL;
+	if(s_iCachedGeneration != GC.getInfoCacheGeneration() || s_iCachedNumCityStrats != iNumCityStrategies || s_pCachedCityStrat0 != pCityStrat0)
+	{
+		s_iCachedGeneration = GC.getInfoCacheGeneration();
+		s_iCachedNumCityStrats = iNumCityStrategies;
+		s_pCachedCityStrat0 = pCityStrat0;
+		s_aiCityStratKind.assign(iNumCityStrategies, 0);
+		const int iNumTests = (int)(sizeof(s_apszCityStrategyTests) / sizeof(s_apszCityStrategyTests[0]));
+		for(int iK = 0; iK < iNumCityStrategies; ++iK)
+		{
+			CvAICityStrategyEntry* pEntry = pAllStrategies->GetEntry(iK);
+			const char* szType = pEntry ? pEntry->GetType() : NULL;
+			if(szType)
+			{
+				for(int iT = 0; iT < iNumTests; ++iT)
+				{
+					if(s_apszCityStrategyTests[iT] != NULL && strcmp(szType, s_apszCityStrategyTests[iT]) == 0)
+					{
+						s_aiCityStratKind[iK] = iT + 1;
+						break;
+					}
+				}
+			}
+		}
+	}
+
 	// Loop through all CityStrategies
-	for(iCityStrategiesLoop = 0; iCityStrategiesLoop < GetAICityStrategies()->GetNumAICityStrategies(); iCityStrategiesLoop++)
+	for(iCityStrategiesLoop = 0; iCityStrategiesLoop < iNumCityStrategies; iCityStrategiesLoop++)
 	{
 		AICityStrategyTypes eCityStrategy = (AICityStrategyTypes) iCityStrategiesLoop;
 		CvAICityStrategyEntry* pCityStrategy = GetAICityStrategies()->GetEntry(iCityStrategiesLoop);
@@ -1571,104 +1658,152 @@ void CvCityStrategyAI::DoTurn()
 			// Strategy isn't obsolete, so test triggers as normal
 			else
 			{
-				CvString strStrategyName = (CvString) pCityStrategy->GetType();
-
-				// Check all of the CityStrategy Triggers
-				if(strStrategyName == "AICITYSTRATEGY_TINY_CITY")
+				// Which trigger test belongs to this strategy (looked up once per strategy table, see the start of DoTurn())
+				switch(s_aiCityStratKind[iCityStrategiesLoop])
+				{
+				case 1:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_TinyCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_SMALL_CITY")
+					break;
+				case 2:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_SmallCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_MEDIUM_CITY")
+					break;
+				case 3:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MediumCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_LARGE_CITY")
+					break;
+				case 4:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_LargeCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_LANDLOCKED")
+					break;
+				case 5:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_Landlocked(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_TILE_IMPROVERS")
+					break;
+				case 6:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedTileImprovers(eCityStrategy, GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_WANT_TILE_IMPROVERS")
+					break;
+				case 7:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_WantTileImprovers(eCityStrategy, GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_ENOUGH_TILE_IMPROVERS")
+					break;
+				case 8:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_EnoughTileImprovers(eCityStrategy, GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_NAVAL_GROWTH")
+					break;
+				case 9:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedNavalGrowth(eCityStrategy, GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_NAVAL_TILE_IMPROVEMENT")
+					break;
+				case 10:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedNavalTileImprovement(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_ENOUGH_NAVAL_TILE_IMPROVEMENT")
+					break;
+				case 11:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_EnoughNavalTileImprovement(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_IMPROVEMENT_FOOD")
+					break;
+				case 12:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedImprovement(GetCity(), YIELD_FOOD);
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_IMPROVEMENT_PRODUCTION")
+					break;
+				case 13:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedImprovement(GetCity(), YIELD_PRODUCTION);
-				else if(strStrategyName == "AICITYSTRATEGY_HAVE_TRAINING_FACILITY")
+					break;
+				case 14:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_HaveTrainingFacility(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_CAPITAL_NEED_SETTLER")
+					break;
+				case 15:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(eCityStrategy, GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_CAPITAL_UNDER_THREAT")
+					break;
+				case 16:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CapitalUnderThreat(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_CULTURE_BUILDING_EMERGENCY")
+					break;
+				case 17:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstCultureBuildingEmergency(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_CULTURE_BUILDING")
+					break;
+				case 18:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstCultureBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_SCIENCE_BUILDING")
+					break;
+				case 19:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstScienceBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_GOLD_BUILDING")
+					break;
+				case 20:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstGoldBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_FAITH_BUILDING")
+					break;
+				case 21:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstFaithBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_PRODUCTION_BUILDING")
+					break;
+				case 22:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstProductionBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_UNDER_BLOCKADE")
+					break;
+				case 23:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_UnderBlockade(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_IS_PUPPET")
+					break;
+				case 24:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsPuppet(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_MEDIUM_CITY_HIGH_DIFFICULTY")
+					break;
+				case 25:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MediumCityHighDifficulty(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_ORIGINAL_CAPITAL")
+					break;
+				case 26:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_OriginalCapital(GetCity());
-
-				else if(strStrategyName == "AICITYSTRATEGY_RIVER_CITY")
+					break;
+				case 27:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_RiverCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_MOUNTAIN_CITY")
+					break;
+				case 28:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MountainCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_FOREST_CITY")
+					break;
+				case 29:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_ForestCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_HILL_CITY")
+					break;
+				case 30:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_HillCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_JUNGLE_CITY")
+					break;
+				case 31:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_JungleCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_COAST_CITY")
+					break;
+				case 32:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CoastCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_MANY_TECHS_STOLEN")
+					break;
+				case 33:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_ManyTechsStolen(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_KEY_SCIENCE_CITY")
+					break;
+				case 34:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_KeyScienceCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_GOOD_GP_CITY")
+					break;
+				case 35:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_GoodGPCity(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_INTERNATIONAL_LAND_TRADE_ROUTE")
+					break;
+				case 36:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute(GetCity(), DOMAIN_LAND);
-				else if(strStrategyName == "AICITYSTRATEGY_NO_NEED_INTERNATIONAL_LAND_TRADE_ROUTE")
+					break;
+				case 37:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute(GetCity(), DOMAIN_LAND);
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_INTERNATIONAL_SEA_TRADE_ROUTE")
+					break;
+				case 38:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute(GetCity(), DOMAIN_SEA);
-				else if(strStrategyName == "AICITYSTRATEGY_NO_NEED_INTERNATIONAL_SEA_TRADE_ROUTE")
+					break;
+				case 39:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute(GetCity(), DOMAIN_SEA);
-				else if(strStrategyName == "AICITYSTRATEGY_INTERNATIONAL_TRADE_DESTINATION")
+					break;
+				case 40:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsInternationalTradeDestination(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_INTERNATIONAL_TRADE_ORIGIN")
+					break;
+				case 41:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsInternationalTradeOrigin(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_CULTURE_BUILDING")
+					break;
+				case 42:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedCultureBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_NEED_TOURISM_BUILDING")
+					break;
+				case 43:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedTourismBuilding(GetCity());
-				else if(strStrategyName == "AICITYSTRATEGY_GOOD_AIRLIFT_CITY")
+					break;
+				case 44:
 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_GoodAirliftCity(GetCity());
+					break;
 #if defined(MOD_DIPLOMACY_CITYSTATES)
-				else if(MOD_DIPLOMACY_CITYSTATES && strStrategyName == "AICITYSTRATEGY_NEED_DIPLOMATS")
-					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomats(GetCity()); 
-				else if(MOD_DIPLOMACY_CITYSTATES && strStrategyName == "AICITYSTRATEGY_NEED_DIPLOMATS_CRITICAL")
-					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomatsCritical(GetCity()); 
+				case 45:
+					if(MOD_DIPLOMACY_CITYSTATES) { bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomats(GetCity()); }
+					break;
+				case 46:
+					if(MOD_DIPLOMACY_CITYSTATES) { bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomatsCritical(GetCity()); }
+					break;
 #endif
+				default:
+					break;
+				}
 
 				// Check Lua hook
 				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
@@ -3009,7 +3144,20 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(AICityStrategy
 			if((iCitiesPlusSettlers) < 3)
 			{
 
-				AICityStrategyTypes eUnderThreat = (AICityStrategyTypes) GC.getInfoTypeForString("AICITYSTRATEGY_CAPITAL_UNDER_THREAT");
+				// Cache the strategy ids (looked up by name); rebuilt whenever the game data is reloaded
+				static int s_iGenCSCap = -1;
+				static int s_iNumCSCap = -1;
+				static AICityStrategyTypes s_eUnderThreat = NO_AICITYSTRATEGY;
+				static MilitaryAIStrategyTypes s_eWarMob = NO_MILITARYAISTRATEGY;
+				const int iNumCSNow = GC.getNumAICityStrategyInfos();
+				if(s_iGenCSCap != GC.getInfoCacheGeneration() || s_iNumCSCap != iNumCSNow)
+				{
+					s_iGenCSCap = GC.getInfoCacheGeneration();
+					s_iNumCSCap = iNumCSNow;
+					s_eUnderThreat = (AICityStrategyTypes) GC.getInfoTypeForString("AICITYSTRATEGY_CAPITAL_UNDER_THREAT");
+					s_eWarMob = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
+				}
+				AICityStrategyTypes eUnderThreat = s_eUnderThreat;
 				if(eUnderThreat != NO_AICITYSTRATEGY)
 				{
 					if(GC.getGame().getGameTurn() > 50 && pCity->GetCityStrategyAI()->IsUsingCityStrategy(eUnderThreat))
@@ -3018,7 +3166,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(AICityStrategy
 					}
 				}
 
-				MilitaryAIStrategyTypes eMilStrategy = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
+				MilitaryAIStrategyTypes eMilStrategy = s_eWarMob;
 				if(eMilStrategy != NO_MILITARYAISTRATEGY && kPlayer.GetMilitaryAI()->IsUsingStrategy(eMilStrategy))
 				{
 					// this is very risky, if this war fails, the civ lost the entire game as they have no backup plan
@@ -3482,29 +3630,45 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_GoodGPCity(CvCity* pCity)
 					// Player mod
 					iMod += pCity->GetPlayer()->getGreatPeopleRateModifier();
 
-					// Trait mod to this specific class
-					if ((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_SCIENTIST"))
+					// Cache the great person unit class ids (looked up by name); rebuilt whenever the game data is reloaded
+					static int s_iGenUC = -1;
+					static int s_iCachedNumUC = -1;
+					static int s_eUCSci = -1, s_eUCWri = -1, s_eUCArt = -1, s_eUCMus = -1, s_eUCMer = -1, s_eUCEng = -1;
+					const int iNumUCNow = GC.getNumUnitClassInfos();
+					if(s_iGenUC != GC.getInfoCacheGeneration() || s_iCachedNumUC != iNumUCNow)
+					{
+						s_iGenUC = GC.getInfoCacheGeneration();
+						s_iCachedNumUC = iNumUCNow;
+						s_eUCSci = GC.getInfoTypeForString("UNITCLASS_SCIENTIST");
+						s_eUCWri = GC.getInfoTypeForString("UNITCLASS_WRITER");
+						s_eUCArt = GC.getInfoTypeForString("UNITCLASS_ARTIST");
+						s_eUCMus = GC.getInfoTypeForString("UNITCLASS_MUSICIAN");
+						s_eUCMer = GC.getInfoTypeForString("UNITCLASS_MERCHANT");
+						s_eUCEng = GC.getInfoTypeForString("UNITCLASS_ENGINEER");
+					}
+					const int eGPUC = pkSpecialistInfo->getGreatPeopleUnitClass();
+					if(eGPUC == s_eUCSci)
 					{
 						iMod += pCity->GetPlayer()->GetPlayerTraits()->GetGreatScientistRateModifier();
 						iMod += pCity->GetPlayer()->getGreatScientistRateModifier();
 					}
-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_WRITER"))
+					else if(eGPUC == s_eUCWri)
 					{
 						iMod += pCity->GetPlayer()->getGreatWriterRateModifier();
-					}					
-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_ARTIST"))
+					}
+					else if(eGPUC == s_eUCArt)
 					{
 						iMod += pCity->GetPlayer()->getGreatArtistRateModifier();
-					}					
-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_MUSICIAN"))
+					}
+					else if(eGPUC == s_eUCMus)
 					{
 						iMod += pCity->GetPlayer()->getGreatMusicianRateModifier();
 					}
-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_MERCHANT"))
+					else if(eGPUC == s_eUCMer)
 					{
 						iMod += pCity->GetPlayer()->getGreatMerchantRateModifier();
 					}
-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_ENGINEER"))
+					else if(eGPUC == s_eUCEng)
 					{
 						iMod += pCity->GetPlayer()->getGreatEngineerRateModifier();
 					}
@@ -3542,7 +3706,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute (CvCi
 		return false;
 	}
 
-	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
+	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
 	{
 		return false;
 	}
@@ -3560,7 +3724,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute (Cv
 		return true;
 	}
 
-	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
+	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
 	{
 		return true;
 	}
