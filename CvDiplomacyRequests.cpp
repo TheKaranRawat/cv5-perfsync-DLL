@@ -536,7 +536,7 @@ void CvDiplomacyRequests::ActivateRequestFrom(PlayerTypes eFromPlayer)
 			GET_PLAYER(m_ePlayer).GetNotifications()->Dismiss(kRequest.m_iLookupIndex, false);
 		}
 
-		if (GET_PLAYER(eFromPlayer).isAlive() && (!kRequest.m_bHasDeal || kRequest.m_kDeal.AreAllTradeItemsValid()))
+		if(GET_PLAYER(eFromPlayer).isAlive())
 		{
 			// If the AI attached a deal, hand it to the UI as the scratch deal
 			if (kRequest.m_bHasDeal)
