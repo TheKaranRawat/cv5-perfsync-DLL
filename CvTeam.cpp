@@ -1178,6 +1178,24 @@ bool CvTeam::canDeclareWar(TeamTypes eTeam) const
 	{
 		return false;
 	}
+	if (!isHuman() && !isMinorCiv() && !isBarbarian())
+	{
+		// Loyal defensive pacts
+		if (IsHasDefensivePact(eTeam))
+			return false;
+
+		// No new war while already fighting a living major civ
+		for (int iI = 0; iI < MAX_CIV_TEAMS; iI++)
+		{
+			const TeamTypes eLoopTeam = (TeamTypes)iI;
+			if (eLoopTeam == GetID())
+				continue;
+
+			const CvTeam &kLoopTeam = GET_TEAM(eLoopTeam);
+			if (kLoopTeam.isAlive() && !kLoopTeam.isMinorCiv() && !kLoopTeam.isBarbarian() && isAtWar(eLoopTeam))
+				return false;
+		}
+	}
 
 #if defined(MOD_DIPLOMACY_CIV4_FEATURES)
 	if(MOD_DIPLOMACY_CIV4_FEATURES && GET_TEAM(eTeam).IsVassalOfSomeone() && (GET_TEAM(eTeam).GetMaster() != GetID()))
