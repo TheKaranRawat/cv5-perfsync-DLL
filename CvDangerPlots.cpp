@@ -469,19 +469,14 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 void CvDangerPlots::AddDanger(int iPlotX, int iPlotY, int iValue, bool bWithinOneMove)
 {
 	const int idx = iPlotX + iPlotY * GC.getMap().getGridWidth();
+	// Bit 0 is the "within one move" flag: OR it together, never add it, or two threats cancel each other out
+	const int iFlag = (m_DangerPlots[idx] & 0x1) | ((bWithinOneMove && iValue > 0) ? 0x1 : 0);
 	if (iValue > 0)
 	{
-		if (bWithinOneMove)
-		{
-			iValue |= 0x1;
-		}
-		else
-		{
-			iValue &= ~0x1;
-		}
+		iValue &= ~0x1;
 	}
 
-	m_DangerPlots[idx] += iValue;
+	m_DangerPlots[idx] = ((m_DangerPlots[idx] & ~0x1) + iValue) | iFlag;
 }
 
 /// Return the danger value of a given plot
@@ -984,7 +979,8 @@ void CvDangerPlots::Write(FDataStream& kStream) const
 	kStream << m_ePlayer;
 	kStream << m_bArrayAllocated;
 
-	int iGridSize = GC.getMap().getGridWidth() * GC.getMap().getGridHeight();
+	// Only write what was allocated (0 if the array never was)
+	int iGridSize = static_cast<int>(m_DangerPlots.size());
 	kStream << iGridSize;
 	for(int i = 0; i < iGridSize; i++)
 	{

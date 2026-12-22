@@ -965,15 +965,19 @@ CvUnit* CvMilitaryAI::BuyEmergencyUnit(UnitAITypes eUnitType, CvCity* pCity)
 		{
 			int iFaithCost = pCity->GetFaithPurchaseCost(eType, false /*bIncludeBeliefDiscounts*/);
 
-			if(pCity->getOwner() == m_pPlayer->GetID())		// Player must own the city or this will create a unit for another player
+			if (pCity->getOwner() == m_pPlayer->GetID()) // Player must own the city or this will create a unit for another player
 			{
-				m_pPlayer->ChangeFaith(-iFaithCost);
-
 				// This is an EXTRA build for the operation beyond any that are already assigned to this city, so pass in the right flag to CreateUnit()
 				int iResult = pCity->CreateUnit(eType, NO_UNITAI, false /*bUseToSatisfyOperation*/);
 
 				CvAssertMsg(iResult != FFreeList::INVALID_INDEX, "Unable to create unit");
-				CvUnit* pUnit = m_pPlayer->getUnit(iResult);
+				if (iResult == FFreeList::INVALID_INDEX) // new
+				{
+					return NULL; // new: bail out before charging faith
+				}
+
+				m_pPlayer->ChangeFaith(-iFaithCost); // moved down from the top of the block
+				CvUnit *pUnit = m_pPlayer->getUnit(iResult);
 #if defined(MOD_BUGFIX_MOVE_AFTER_PURCHASE)
 				if (!pUnit->getUnitInfo().CanMoveAfterPurchase())
 				{
