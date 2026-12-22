@@ -6303,7 +6303,7 @@ void CvDiplomacyAI::DeclareWar(PlayerTypes ePlayer)
 	TeamTypes eTheirTeam = GET_PLAYER(ePlayer).getTeam();
 
 	// Only do it if we are not already at war.
-	if(!kMyTeam.isAtWar(eTheirTeam))
+	if(!kMyTeam.isAtWar(eTheirTeam) && kMyTeam.canDeclareWar(eTheirTeam, GetPlayer()->GetID()))
 	{
 #if defined(MOD_EVENTS_WAR_AND_PEACE)
 		kMyTeam.declareWar(eTheirTeam, false, GetPlayer()->GetID());
@@ -20103,7 +20103,7 @@ void CvDiplomacyAI::DoFromUIDiploEvent(PlayerTypes eFromPlayer, FromUIDiploEvent
 		// Does the AI declare war?
 		bool bDeclareWar = false;
 
-		if(GC.getGame().getJonRandNum(100, "Human demand refusal war rand.") < 50)
+		if (GC.getGame().getJonRandNum(100, "Human demand refusal war rand.") < 50 && GET_TEAM(GetTeam()).canDeclareWar(eFromTeam, GetPlayer()->GetID()))
 		{
 			bDeclareWar = true;
 
@@ -21566,6 +21566,9 @@ void CvDiplomacyAI::DoFromUIDiploEvent(PlayerTypes eFromPlayer, FromUIDiploEvent
 
 			// 0 = Accept, 1 = Neutral, 2 = Refuse
 			iResponse = IsMoveTroopsRequestAcceptable(eFromPlayer, /*bJustChecking*/ false);
+
+			if(iResponse == 2 && !GET_TEAM(GetTeam()).canDeclareWar(eFromTeam, GetPlayer()->GetID()))
+			iResponse = 1;
 
 			// AI says yes, they will move their troops, and even better, they will leave the human alone
 			if(iResponse == 0)
