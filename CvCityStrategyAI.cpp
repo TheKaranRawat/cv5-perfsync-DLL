@@ -1277,7 +1277,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 CvCityBuildable CvCityStrategyAI::ChooseHurry()
 {
 	RandomNumberDelegate fcn;
-	bool bUseAsyncRandom = true;
+	bool bUseAsyncRandom = false;
 	int iBldgLoop, iUnitLoop, iTempWeight;
 	CvCityBuildable buildable;
 	CvCityBuildable selection;
