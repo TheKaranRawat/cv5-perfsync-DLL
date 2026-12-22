@@ -16187,7 +16187,7 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 #else
 								CvCity* pCity = GET_PLAYER(m_eOwner).getCapitalCity();
 #endif
-								ReligionTypes eReligion = pCity->GetCityReligions()->GetReligiousMajority();
+								ReligionTypes eReligion = pCity ? pCity->GetCityReligions()->GetReligiousMajority() : NO_RELIGION;
 								if (eReligion != NO_RELIGION)
 								{
 									if (pNewCity->GetCityReligions()->IsHolyCityForReligion(eReligion))
@@ -16388,7 +16388,7 @@ void CvUnit::setXY(int iX, int iY, bool bGroup, bool bUpdate, bool bShow, bool b
 		if(GC.IsGraphicsInitialized())
 		{
 			//override bShow if check plot visible
-			if(bCheckPlotVisible && (pNewPlot->isVisibleToWatchingHuman() || pOldPlot->isVisibleToWatchingHuman()))
+			if(bCheckPlotVisible && (pNewPlot->isVisibleToWatchingHuman() || (pOldPlot && pOldPlot->isVisibleToWatchingHuman())))
 				bShow = true;
 
 			//if(CvPreGame::quickMovement())

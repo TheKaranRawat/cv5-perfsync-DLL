@@ -522,7 +522,7 @@ void CvUnitMission::ContinueMission(UnitHandle hUnit, int iSteps, int iETA)
 			if(pkMissionData->eMissionType == CvTypes::getMISSION_MOVE_TO() && !hUnit->IsDoingPartialMove() && hUnit->canMove() && hUnit->m_unitMoveLocs.size() == 0)
 			{
 				CvPlot* pPlot = GC.getMap().plot(pkMissionData->iData1, pkMissionData->iData2);
-				if(hUnit->IsAutomated() && pPlot->isVisible(hUnit->getTeam()) && hUnit->canMoveInto(*pPlot, CvUnit::MOVEFLAG_ATTACK))
+				if(pPlot && hUnit->IsAutomated() && pPlot->isVisible(hUnit->getTeam()) && hUnit->canMoveInto(*pPlot, CvUnit::MOVEFLAG_ATTACK))
 				{
 					// if we're automated and try to attack, consider this move OVAH
 					bDone = true;
@@ -671,7 +671,7 @@ void CvUnitMission::ContinueMission(UnitHandle hUnit, int iSteps, int iETA)
 					{
 						CvUnit* pUnit2 = pTargetPlot->getUnitByIndex(iI);
 
-						if(pUnit2->AreUnitsOfSameType(*(hUnit)) && pUnit2->ReadyToMove())
+						if(pUnit2 && pUnit2->AreUnitsOfSameType(*(hUnit)) && pUnit2->ReadyToMove())
 						{
 							// Start the swap
 							hUnit->UnitPathTo(HeadMissionQueueNode(kMissionQueue)->iData1, HeadMissionQueueNode(kMissionQueue)->iData2, MOVE_IGNORE_STACKING);
@@ -1040,11 +1040,11 @@ bool CvUnitMission::CanStartMission(UnitHandle hUnit, int iMission, int iData1, 
 	{
 		CvAssertMsg(iData1 != NO_PLAYER, "iData1 should be a valid Player");
 		CvAssertMsg(iData2 != NO_UNIT, "iData2 should be a valid Unit ID");
-		if (iData1 != NO_PLAYER && iData2 != NO_UNIT)
+		if (iData1 >= 0 && iData1 < MAX_PLAYERS && iData2 != NO_UNIT)
 		{
 			pTargetUnit = GET_PLAYER((PlayerTypes)iData1).getUnit(iData2);
 
-			if (pTargetUnit->IsImmobile())
+			if (pTargetUnit && pTargetUnit->IsImmobile())
 			{
 				return false;
 			}
