@@ -468,21 +468,53 @@ void CvDangerPlots::UpdateDanger(bool bPretendWarWithAllCivs, bool bIgnoreVisibi
 /// Add an amount of danger to a given tile
 void CvDangerPlots::AddDanger(int iPlotX, int iPlotY, int iValue, bool bWithinOneMove)
 {
-	const int idx = iPlotX + iPlotY * GC.getMap().getGridWidth();
+	if (!m_bArrayAllocated)
+	{
+		return;
+	}
+	const int iGridWidth = GC.getMap().getGridWidth();
+	const int iGridHeight = GC.getMap().getGridHeight();
+	if (iPlotX < 0 || iPlotX >= iGridWidth || iPlotY < 0 || iPlotY >= iGridHeight)
+	{
+		return;
+	}
+	const int idx = iPlotX + iPlotY * iGridWidth;
+	if (idx < 0 || idx >= static_cast<int>(m_DangerPlots.size()))
+	{
+		return;
+	}
 	// Bit 0 is the "within one move" flag: OR it together, never add it, or two threats cancel each other out
 	const int iFlag = (m_DangerPlots[idx] & 0x1) | ((bWithinOneMove && iValue > 0) ? 0x1 : 0);
-	if (iValue > 0)
+	iValue &= ~0x1;
+	int iNewDanger = (m_DangerPlots[idx] & ~0x1) + iValue;
+	if (iNewDanger < 0)
 	{
-		iValue &= ~0x1;
+		iNewDanger = 0;
 	}
 
-	m_DangerPlots[idx] = ((m_DangerPlots[idx] & ~0x1) + iValue) | iFlag;
+	m_DangerPlots[idx] = iNewDanger | iFlag;
 }
 
 /// Return the danger value of a given plot
 int CvDangerPlots::GetDanger(const CvPlot& pPlot) const
 {
-	const int idx = pPlot.getX() + pPlot.getY() * GC.getMap().getGridWidth();
+	if (!m_bArrayAllocated)
+	{
+		return 0;
+	}
+	const int iGridWidth = GC.getMap().getGridWidth();
+	const int iGridHeight = GC.getMap().getGridHeight();
+	const int iX = pPlot.getX();
+	const int iY = pPlot.getY();
+	if (iX < 0 || iX >= iGridWidth || iY < 0 || iY >= iGridHeight)
+	{
+		return 0;
+	}
+	const int idx = iX + iY * iGridWidth;
+	if (idx < 0 || idx >= static_cast<int>(m_DangerPlots.size()))
+	{
+		return 0;
+	}
 	return m_DangerPlots[idx];
 }
 
@@ -956,8 +988,12 @@ void CvDangerPlots::Read(FDataStream& kStream)
 	kStream >> m_ePlayer;
 	kStream >> m_bArrayAllocated;
 
-	int iGridSize;
+	int iGridSize = 0;
 	kStream >> iGridSize;
+	if (iGridSize < 0)
+	{
+		iGridSize = 0;
+	}
 
 	m_DangerPlots.resize(iGridSize);
 	for(int i = 0; i < iGridSize; i++)
@@ -965,7 +1001,19 @@ void CvDangerPlots::Read(FDataStream& kStream)
 		kStream >> m_DangerPlots[i];
 	}
 
-	m_bDirty = false;
+	const int iMapPlots = GC.getMap().numPlots();
+	if (m_bArrayAllocated && iGridSize != iMapPlots)
+	{
+		m_DangerPlots.assign(iMapPlots > 0 ? iMapPlots : 0, 0);
+		m_bArrayAllocated = (iMapPlots > 0);
+	}
+	else if (iGridSize == 0)
+	{
+		m_bArrayAllocated = false;
+	}
+
+	// m_bDirty is not serialized; mark allocated arrays dirty so all MP peers rebuild identically after load
+	m_bDirty = m_bArrayAllocated;
 }
 
 /// writes out danger plots info

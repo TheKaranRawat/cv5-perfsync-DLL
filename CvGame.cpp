@@ -1608,7 +1608,8 @@ void CvGame::update()
 
 						if ((getAIAutoPlay() == 0) && !(gDLL->GetAutorun()) && GAMESTATE_EXTENDED != getGameState())
 						{
-							if (CvPreGame::slotStatus(getActivePlayer()) != SS_OBSERVER && !GET_PLAYER(getActivePlayer()).isAlive())
+							const PlayerTypes eActivePlayer = getActivePlayer();
+							if (eActivePlayer >= 0 && eActivePlayer < MAX_PLAYERS && CvPreGame::slotStatus(eActivePlayer) != SS_OBSERVER && !GET_PLAYER(eActivePlayer).isAlive())
 							{
 								setGameState(GAMESTATE_OVER);
 							}

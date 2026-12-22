@@ -131,6 +131,13 @@ void CvAStar::DeInit()
 		FFREEALIGNED(m_pNodePool);
 		m_pNodePool = NULL;
 	}
+	m_pOpen = NULL;
+	m_pOpenTail = NULL;
+	m_pClosed = NULL;
+	m_pBest = NULL;
+	m_pStackHead = NULL;
+	m_iColumns = 0;
+	m_iRows = 0;
 }
 
 //	--------------------------------------------------------------------------------
@@ -174,8 +181,24 @@ void CvAStar::Initialize(int iColumns, int iRows, bool bWrapX, bool bWrapY, CvAP
 	m_pBest = NULL;
 	m_pStackHead = NULL;
 
+	// Guard against invalid dimensions, size overflow, and failed allocation before placement-new
+	if (m_iColumns <= 0 || m_iRows <= 0 || static_cast<size_t>(m_iColumns) > (static_cast<size_t>(-1) / sizeof(CvAStarNode)) / static_cast<size_t>(m_iRows))
+	{
+		CvAssertMsg(false, "CvAStar::Initialize invalid grid dimensions");
+		m_iColumns = 0;
+		m_iRows = 0;
+		return;
+	}
+
 	// One contiguous block for all nodes (column-major, see GetNode) instead of one allocation per column
-	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iColumns * m_iRows, 64, c_eCiv5GameplayDLL, 0));
+	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * static_cast<size_t>(m_iColumns) * static_cast<size_t>(m_iRows), 64, c_eCiv5GameplayDLL, 0));
+	if (m_pNodePool == NULL)
+	{
+		CvAssertMsg(false, "CvAStar::Initialize failed to allocate node pool");
+		m_iColumns = 0;
+		m_iRows = 0;
+		return;
+	}
 	for (iI = 0; iI < m_iColumns; iI++)
 	{
 		for (iJ = 0; iJ < m_iRows; iJ++)
@@ -210,14 +233,17 @@ bool CvAStar::GeneratePath(int iXstart, int iYstart, int iXdest, int iYdest, int
 	if (udInitializeFunc)
 		udInitializeFunc(m_pData, this);
 
-	if (!isValid(iXstart, iYstart))
+	if (m_pNodePool == NULL || !isValid(iXstart, iYstart))
 	{
 		if (udUninitializeFunc)
 			udUninitializeFunc(m_pData, this);
 		return false;
 	}
 
-	PREFETCH_FASTAR_NODE(GetNode(iXdest, iYdest));
+	if (isValid(iXdest, iYdest))
+	{
+		PREFETCH_FASTAR_NODE(GetNode(iXdest, iYdest));
+	}
 
 	if (!bReuse)
 	{
@@ -408,9 +434,9 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		x += ((y >= 0) ? (y >> 1) : ((y - 1) / 2));
 		x = xRange(x);
 
-		PREFETCH_FASTAR_NODE(GetNode(x, y));
 		if (isValid(x, y))
 		{
+			PREFETCH_FASTAR_NODE(GetNode(x, y));
 			check = GetNode(x, y);
 
 			if (udFunc(udValid, node, check, 0, m_pData))
@@ -426,10 +452,9 @@ void CvAStar::CreateChildren(CvAStarNode *node)
 		for (int i = 0; i < iExtraChildren; i++)
 		{
 			udGetExtraChildFunc(node, i, x, y, this);
-			PREFETCH_FASTAR_NODE(GetNode(x, y));
-
 			if (isValid(x, y))
 			{
+				PREFETCH_FASTAR_NODE(GetNode(x, y));
 				check = GetNode(x, y);
 
 				if (udFunc(udValid, node, check, 0, m_pData))

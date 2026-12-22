@@ -295,7 +295,11 @@ protected:
 	inline int xRange(int iX);
 	inline int yRange(int iY);
 	inline bool isValid(int iX, int iY);
-	inline CvAStarNode* GetNode(int iX, int iY) { return &m_pNodePool[iX * m_iRows + iY]; }
+	inline CvAStarNode* GetNode(int iX, int iY)
+	{
+		CvAssertMsg(m_pNodePool != NULL && iX >= 0 && iX < m_iColumns && iY >= 0 && iY < m_iRows, "CvAStar::GetNode out of bounds");
+		return &m_pNodePool[iX * m_iRows + iY];
+	}
 
 	inline int udFunc(CvAStarFunc func, CvAStarNode* param1, CvAStarNode* param2, int data, const void* cb);
 
