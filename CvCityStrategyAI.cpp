@@ -3706,7 +3706,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute (CvCi
 		return false;
 	}
 
-	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
+	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
 	{
 		return false;
 	}
@@ -3724,7 +3724,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute (Cv
 		return true;
 	}
 
-	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
+	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
 	{
 		return true;
 	}
