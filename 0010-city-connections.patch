@@ -1,0 +1,183 @@
+diff --git a/CvCityConnections.cpp b/CvCityConnections.cpp
+index a440909..cf0ccb3 100644
+--- a/CvCityConnections.cpp
++++ b/CvCityConnections.cpp
+@@ -11,6 +11,7 @@
+ #include "CvAStar.h"
+ #include "CvMinorCivAI.h"
+ #include "CvDiplomacyAI.h"
++#include "CvGameCoreUtils.h"
+ #include "FStlContainerSerialization.h"
+ 
+ // must be included after all other headers
+@@ -345,10 +346,109 @@ void CvCityConnections::UpdateRouteInfo(void)
+ 		CvAStar* pkLandRouteFinder;
+ 		pkLandRouteFinder = &GC.getRouteFinder();
+ 
++		const uint uiNumCities = vpCities.size();
++
++		// GetIndexFromCity() walks the whole city list, so ask for each city's index once instead of twice per city pair
++		std::vector<int> aiCityArrayIndices(uiNumCities);
++		for(uint ui = 0; ui < uiNumCities; ui++)
++		{
++			aiCityArrayIndices[ui] = (int)GetIndexFromCity(vpCities[ui]);
++		}
++
++		// Water pass: blockade and harbor status are per city, not per city pair
++		std::vector<char> abBlockaded;
++		std::vector<char> abHasWaterRouteBuilding;
++		if(iPass == 0)
++		{
++			abBlockaded.resize(uiNumCities, 0);
++			abHasWaterRouteBuilding.resize(uiNumCities, 0);
++			for(uint ui = 0; ui < uiNumCities; ui++)
++			{
++				CvCity* pCity = vpCities[ui];
++				abBlockaded[ui] = pCity->IsBlockaded() ? 1 : 0;
++				for(int i = 0; i < (int)m_aBuildingsAllowWaterRoutes.size(); i++)
++				{
++					if(pCity->GetCityBuildings()->GetNumActiveBuilding(m_aBuildingsAllowWaterRoutes[i]) > 0)
++					{
++						abHasWaterRouteBuilding[ui] = 1;
++						break;
++					}
++				}
++			}
++		}
++
++#if defined(MOD_EVENTS_CITY_CONNECTIONS)
++		// Land pass: a route search can only succeed if both cities can be left (or entered) by a step the route finder accepts.
++		// That is an adjacent plot with an unpillaged route, or friendly woods for a civ that treats them as roads (see RouteValid()),
++		// or a water connection found in pass 0 (see RouteGetExtraChild()). If the first city cannot be left or the second one
++		// cannot be entered, the search is guaranteed to fail, so skip it.
++		std::vector<char> abCanBeLeft;
++		std::vector<char> abCanBeEntered;
++		if(iPass == 1)
++		{
++			abCanBeLeft.resize(uiNumCities, 0);
++			abCanBeEntered.resize(uiNumCities, 0);
++
++			const PlayerTypes eMyPlayerID = m_pPlayer->GetID();
++			const TeamTypes eMyTeam = m_pPlayer->getTeam();
++			const bool bFriendlyWoodsAsRoad = m_pPlayer->GetPlayerTraits()->IsMoveFriendlyWoodsAsRoad();
++
++			for(uint ui = 0; ui < uiNumCities; ui++)
++			{
++				CvCity* pCity = vpCities[ui];
++				const int iCX = pCity->getX();
++				const int iCY = pCity->getY();
++				for(int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
++				{
++					CvPlot* pAdj = plotDirection(iCX, iCY, (DirectionTypes)iDir);
++					if(pAdj == NULL)
++					{
++						continue;
++					}
++
++					if((pAdj->getRouteType() != NO_ROUTE && !pAdj->IsRoutePillaged()) ||
++					   (bFriendlyWoodsAsRoad && pAdj->getOwner() == eMyPlayerID && (pAdj->getFeatureType() == FEATURE_FOREST || pAdj->getFeatureType() == FEATURE_JUNGLE)))
++					{
++						abCanBeLeft[ui] = 1;
++						abCanBeEntered[ui] = 1;
++						break;
++					}
++				}
++			}
++
++			// Water connections from pass 0 let the route finder jump between our own cities (minor civs never use them)
++			if(!m_pPlayer->isMinorCiv())
++			{
++				for(uint uiFrom = 0; uiFrom < uiNumCities; uiFrom++)
++				{
++					if(vpCities[uiFrom]->getTeam() != eMyTeam)
++					{
++						continue;
++					}
++
++					for(uint uiTo = 0; uiTo < uiNumCities; uiTo++)
++					{
++						if(uiTo == uiFrom)
++						{
++							continue;
++						}
++
++						RouteInfo* pJumpInfo = GetRouteInfo(aiCityArrayIndices[uiFrom], aiCityArrayIndices[uiTo]);
++						if(pJumpInfo && (pJumpInfo->m_cRouteState & HAS_INDIRECT_ROUTE))
++						{
++							abCanBeLeft[uiFrom] = 1;
++							abCanBeEntered[uiTo] = 1;
++						}
++					}
++				}
++			}
++		}
++#endif
++
+ 		for(uint uiFirstCityIndex = 0; uiFirstCityIndex < vpCities.size(); uiFirstCityIndex++)
+ 		{
+ 			pFirstCity = vpCities[uiFirstCityIndex];
+-			int iFirstCityArrayIndex = GetIndexFromCity(pFirstCity);
++			int iFirstCityArrayIndex = aiCityArrayIndices[uiFirstCityIndex];
+ 
+ 			for(uint uiSecondCityIndex = 0; uiSecondCityIndex < vpCities.size(); uiSecondCityIndex++)
+ 			{
+@@ -358,7 +458,7 @@ void CvCityConnections::UpdateRouteInfo(void)
+ 					continue;
+ 				}
+ 				pSecondCity = vpCities[uiSecondCityIndex];
+-				int iSecondCityArrayIndex = GetIndexFromCity(pSecondCity);
++				int iSecondCityArrayIndex = aiCityArrayIndices[uiSecondCityIndex];
+ 
+ 				RouteInfo* pRouteInfo = GetRouteInfo(iFirstCityArrayIndex, iSecondCityArrayIndex);
+ 				RouteInfo* pInverseRouteInfo = GetRouteInfo(iSecondCityArrayIndex, iFirstCityArrayIndex);
+@@ -390,29 +490,13 @@ void CvCityConnections::UpdateRouteInfo(void)
+ 				if(iPass == 0)  // check water route
+ 				{
+ 					// if either city is blockaded, don't consider a water connection
+-					if(pFirstCity->IsBlockaded() || pSecondCity->IsBlockaded())
++					if(abBlockaded[uiFirstCityIndex] || abBlockaded[uiSecondCityIndex])
+ 					{
+ 						continue;
+ 					}
+ 
+-					bool bFirstCityHasHarbor = false;
+-					bool bSecondCityHasHarbor = false;
+-
+-					// Loop through adding the available buildings
+-					for(int i = 0; i < (int)m_aBuildingsAllowWaterRoutes.size(); i++)
+-					{
+-						if(pFirstCity->GetCityBuildings()->GetNumActiveBuilding(m_aBuildingsAllowWaterRoutes[i]) > 0)
+-						{
+-							bFirstCityHasHarbor = true;
+-						}
+-
+-						if(pSecondCity->GetCityBuildings()->GetNumActiveBuilding(m_aBuildingsAllowWaterRoutes[i]) > 0)
+-						{
+-							bSecondCityHasHarbor = true;
+-						}
+-					}
+-
+-					if(bFirstCityHasHarbor && bSecondCityHasHarbor)
++					// both cities need a building that allows water routes
++					if(abHasWaterRouteBuilding[uiFirstCityIndex] && abHasWaterRouteBuilding[uiSecondCityIndex])
+ 					{
+ 						if(GC.GetWaterRouteFinder().GeneratePath(pFirstCity->getX(), pFirstCity->getY(), pSecondCity->getX(), pSecondCity->getY(), m_pPlayer->GetID(), true))
+ 						{
+@@ -455,9 +539,15 @@ void CvCityConnections::UpdateRouteInfo(void)
+ 					if(!bAnyRouteFound)
+ #endif
+ 					{
+-						if(pkLandRouteFinder->GeneratePath(pFirstCity->getX(), pFirstCity->getY(), pSecondCity->getX(), pSecondCity->getY(), MOVE_ANY_ROUTE | m_pPlayer->GetID(), true))
++#if defined(MOD_EVENTS_CITY_CONNECTIONS)
++						const bool bRoutePossible = abCanBeLeft[uiFirstCityIndex] && abCanBeEntered[uiSecondCityIndex];
++						if(bRoutePossible)
++#endif
+ 						{
+-							bAnyRouteFound = true;
++							if(pkLandRouteFinder->GeneratePath(pFirstCity->getX(), pFirstCity->getY(), pSecondCity->getX(), pSecondCity->getY(), MOVE_ANY_ROUTE | m_pPlayer->GetID(), true))
++							{
++								bAnyRouteFound = true;
++							}
+ 						}
+ 					}
+ 

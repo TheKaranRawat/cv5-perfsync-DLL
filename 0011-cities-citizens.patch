@@ -1,0 +1,1014 @@
+diff --git a/CvCity.cpp b/CvCity.cpp
+index 94fc207..ad8206e 100644
+--- a/CvCity.cpp
++++ b/CvCity.cpp
+@@ -1535,17 +1535,22 @@ void CvCity::PreKill()
+ 
+ 	clearCombat();
+ 
+-	// Could also be non-garrisoned units here that we need to show
+-	CvUnit* pLoopUnit;
+-	for(int iUnitLoop = 0; iUnitLoop < pPlot->getNumUnits(); iUnitLoop++)
+-	{
+-		pLoopUnit = pPlot->getUnitByIndex(iUnitLoop);
+-
+-		// Only show units that belong to this city's owner - that way we don't show units on EVERY city capture (since the old city is deleted in this case)
+-		if(getOwner() == pLoopUnit->getOwner())
+-		{
+-			auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
+-			gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(GC.getGame().getActiveTeam(),true) /*bVisible*/);
++	// Could also be non-garrisoned units here that we need to show (walk the unit list once)
++	const IDInfo* pCityUnitNode = pPlot->headUnitNode();
++	const PlayerTypes eCityOwner = getOwner();
++	const TeamTypes eActiveTeam = GC.getGame().getActiveTeam();
++	while(pCityUnitNode != NULL)
++	{
++		const IDInfo kUnitInfo = *pCityUnitNode;
++		pCityUnitNode = pPlot->nextUnitNode(pCityUnitNode);
++		if(kUnitInfo.eOwner == eCityOwner)
++		{
++			CvUnit* pLoopUnit = ::getUnit(kUnitInfo);
++			if(pLoopUnit != NULL)
++			{
++				auto_ptr<ICvUnit1> pDllUnit(new CvDllUnit(pLoopUnit));
++				gDLL->GameplayUnitVisibility(pDllUnit.get(), !pLoopUnit->isInvisible(eActiveTeam,true) /*bVisible*/);
++			}
+ 		}
+ 	}
+ 
+@@ -10660,8 +10665,10 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
+ 			GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_AREA", iTempMod);
+ 	}
+ 
+-	// Player Yield Rate Modifier
+-	iTempMod = GET_PLAYER(getOwner()).getYieldRateModifier(eIndex);
++	// Player Yield Rate Modifier (hoist the owner lookup, guard NO_RELIGION)
++	const PlayerTypes eOwner = getOwner();
++	const CvPlayer& kOwner = GET_PLAYER(eOwner);
++	iTempMod = kOwner.getYieldRateModifier(eIndex);
+ 	iModifier += iTempMod;
+ 	if(toolTipSink)
+ 		GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_PLAYER", iTempMod);
+@@ -10669,14 +10676,14 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
+ 	// Player Capital Yield Rate Modifier
+ 	if(isCapital())
+ 	{
+-		iTempMod = GET_PLAYER(getOwner()).getCapitalYieldRateModifier(eIndex);
++		iTempMod = kOwner.getCapitalYieldRateModifier(eIndex);
+ 		iModifier += iTempMod;
+ 		if(toolTipSink)
+ 			GC.getGame().BuildProdModHelpText(toolTipSink, "TXT_KEY_PRODMOD_YIELD_CAPITAL", iTempMod);
+ 	}
+ 
+ 	// Golden Age Yield Modifier
+-	if(GET_PLAYER(getOwner()).isGoldenAge())
++	if(kOwner.isGoldenAge())
+ 	{
+ 		CvYieldInfo* pYield = GC.getYieldInfo(eIndex);
+ 		if(pYield)
+@@ -10690,7 +10697,7 @@ int CvCity::getBaseYieldRateModifier(YieldTypes eIndex, int iExtra, CvString* to
+ 
+ 	// Religion Yield Rate Modifier
+ 	ReligionTypes eMajority = GetCityReligions()->GetReligiousMajority();
+-	const CvReligion* pReligion = GC.getGame().GetGameReligions()->GetReligion(eMajority, getOwner());
++	const CvReligion* pReligion = (eMajority != NO_RELIGION) ? GC.getGame().GetGameReligions()->GetReligion(eMajority, eOwner) : NULL;
+ 	if(pReligion)
+ 	{
+ 		int iReligionYieldMaxFollowers = pReligion->m_Beliefs.GetMaxYieldModifierPerFollower(eIndex);
+@@ -10846,10 +10853,14 @@ int CvCity::getYieldRateTimes100(YieldTypes eIndex, bool bIgnoreTrade) const
+ int CvCity::getBasicYieldRateTimes100(YieldTypes eIndex, bool bIgnoreTrade) const
+ {
+ #endif
+-	// Sum up yield rate
++	// Sum up yield rate (the follower scan is only needed when the religion yield is not zero)
+ 	int iBaseYield = getBaseYieldRate(eIndex) * 100;
+ 	iBaseYield += (GetYieldPerPopTimes100(eIndex) * getPopulation());
+-	iBaseYield += (GetYieldPerReligionTimes100(eIndex) * GetCityReligions()->GetNumReligionsWithFollowers());
++	const int iYieldPerReligionTimes100 = GetYieldPerReligionTimes100(eIndex);
++	if(iYieldPerReligionTimes100 != 0)
++	{
++		iBaseYield += (iYieldPerReligionTimes100 * GetCityReligions()->GetNumReligionsWithFollowers());
++	}
+ 
+ 	int iModifiedYield = iBaseYield * getBaseYieldRateModifier(eIndex);
+ 	iModifiedYield /= 100;
+@@ -16777,8 +16788,9 @@ int CvCity::GetAirStrikeDefenseDamage(const CvUnit* pAttacker, bool bIncludeRand
+ void CvCity::DoNearbyEnemy()
+ {
+ 	AI_PERF_FORMAT("City-AI-perf.csv", ("CvCity::DoNearbyEnemy, Turn %03d, %s, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription(), getName().c_str()) );
+-	// Can't actually range strike
+-	if(!canRangeStrike())
++	// The only thing this does is send a notification, and CvNotifications::Add() throws away everything for AI players,
++	// so there is no point scanning the surroundings of AI cities. Also can't do anything if the city can't range strike.
++	if(!isHuman() || !canRangeStrike())
+ 		return;
+ 
+ #if defined(MOD_EVENTS_CITY_BOMBARD)
+@@ -16786,6 +16798,9 @@ void CvCity::DoNearbyEnemy()
+ #else
+ 	int iSearchRange = GC.getCITY_ATTACK_RANGE();
+ #endif
++	const int iCityX = getX();
++	const int iCityY = getY();
++	const PlayerTypes eOwner = getOwner();
+ 	CvPlot* pBestPlot = NULL;
+ 
+ 	bool bFoundEnemy = false;
+@@ -16794,11 +16809,11 @@ void CvCity::DoNearbyEnemy()
+ 	{
+ 		for(int iDY = -(iSearchRange); iDY <= iSearchRange && !pBestPlot; iDY++)
+ 		{
+-			CvPlot* pLoopPlot = plotXYWithRangeCheck(getX(), getY(), iDX, iDY, iSearchRange);
++			CvPlot* pLoopPlot = plotXYWithRangeCheck(iCityX, iCityY, iDX, iDY, iSearchRange);
+ 
+-			if(pLoopPlot != NULL)
++			if(pLoopPlot != NULL && pLoopPlot->headUnitNode() != NULL)
+ 			{
+-				if(pLoopPlot->isVisibleEnemyUnit(getOwner()))
++				if(pLoopPlot->isVisibleEnemyUnit(eOwner))
+ 				{
+ 					if(canRangeStrikeAt(pLoopPlot->getX(), pLoopPlot->getY()))
+ 					{
+diff --git a/CvCityCitizens.cpp b/CvCityCitizens.cpp
+index f456991..f85368c 100644
+--- a/CvCityCitizens.cpp
++++ b/CvCityCitizens.cpp
+@@ -31,6 +31,8 @@ CvCityCitizens::CvCityCitizens()
+ 	m_aiNumSpecialistsInBuilding = NULL;
+ 	m_aiNumForcedSpecialistsInBuilding = NULL;
+ 	m_piBuildingGreatPeopleRateChanges = NULL;
++	m_bDeferReallocation = false;
++	m_bReallocationPending = false;
+ }
+ 
+ /// Destructor
+@@ -128,6 +130,8 @@ void CvCityCitizens::Reset()
+ 	}
+ 
+ 	m_bForceAvoidGrowth = false;
++	m_bDeferReallocation = false;
++	m_bReallocationPending = false;
+ }
+ 
+ /// Serialization read
+@@ -278,6 +282,9 @@ void CvCityCitizens::DoTurn()
+ 	}
+ #endif
+ 
++	// Postpone the reallocations the focus setters ask for; the ones that matter are done before the food surplus is read
++	m_bDeferReallocation = true;
++
+ 	if(m_pCity->IsPuppet())
+ 	{
+ #if defined(MOD_UI_CITY_PRODUCTION)
+@@ -287,7 +294,7 @@ void CvCityCitizens::DoTurn()
+ 			SetFocusType(CITY_AI_FOCUS_TYPE_GOLD);
+ 			SetNoAutoAssignSpecialists(false);
+ 			SetForcedAvoidGrowth(false);
+-			int iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++			int iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 			if(iExcessFoodTimes100 < 0)
+ 			{
+ 				SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+@@ -307,7 +314,7 @@ void CvCityCitizens::DoTurn()
+ 			SetFocusType(CITY_AI_FOCUS_TYPE_GOLD_GROWTH);
+ 			SetNoAutoAssignSpecialists(true);
+ 			SetForcedAvoidGrowth(false);
+-			int iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++			int iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 			if(iExcessFoodTimes100 < 200)
+ 			{
+ 				SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+@@ -323,7 +330,7 @@ void CvCityCitizens::DoTurn()
+ 			SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+ 			SetNoAutoAssignSpecialists(false);
+ 			SetForcedAvoidGrowth(false);
+-			int iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++			int iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 			if(iExcessFoodTimes100 < 400)
+ 			{
+ 				SetFocusType(CITY_AI_FOCUS_TYPE_FOOD);
+@@ -348,14 +355,14 @@ void CvCityCitizens::DoTurn()
+ 			if (!MOD_AI_SMART_V3 || !bSettler)
+ 			{
+ #endif
+-			iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++			iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 			if(iExcessFoodTimes100 < 200)
+ 			{
+ 				SetFocusType(CITY_AI_FOCUS_TYPE_PROD_GROWTH);
+ 				//SetNoAutoAssignSpecialists(true);
+ 				SetForcedAvoidGrowth(false);
+ 			}
+-			iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++			iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 			if(iExcessFoodTimes100 < 200)
+ 			{
+ 				SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+@@ -387,7 +394,7 @@ void CvCityCitizens::DoTurn()
+ 				SetFocusType(CITY_AI_FOCUS_TYPE_GOLD_GROWTH);
+ 				SetNoAutoAssignSpecialists(false);
+ 				SetForcedAvoidGrowth(false);
+-				int iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++				int iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 				if(iExcessFoodTimes100 < 200)
+ 				{
+ 					SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+@@ -399,7 +406,7 @@ void CvCityCitizens::DoTurn()
+ 				SetFocusType(CITY_AI_FOCUS_TYPE_CULTURE);
+ 				SetNoAutoAssignSpecialists(true);
+ 				SetForcedAvoidGrowth(false);
+-				int iExcessFoodTimes100 = m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++				int iExcessFoodTimes100 = GetExcessFoodTimes100ForFocus();
+ 				if(iExcessFoodTimes100 < 200)
+ 				{
+ 					SetFocusType(NO_CITY_AI_FOCUS_TYPE);
+@@ -451,6 +458,10 @@ void CvCityCitizens::DoTurn()
+ 		}
+ 	}
+ 
++	// The unconditional reallocation below rebuilds the assignment from scratch, so a postponed one is not needed
++	m_bDeferReallocation = false;
++	m_bReallocationPending = false;
++
+ #if defined(MOD_GLOBAL_CITY_AUTOMATON_WORKERS)
+ 	CvAssertMsg((GetNumCitizensWorkingPlots() + GetTotalSpecialistCount() + GetNumUnassignedCitizens()) <= GetCity()->getPopulation(true), "Gameplay: More workers than population in the city.");
+ #else
+@@ -601,7 +612,7 @@ void CvCityCitizens::SetNoAutoAssignSpecialists(bool bValue)
+ 			DoClearForcedSpecialists();
+ 		}
+ 
+-		DoReallocateCitizens();
++		RequestReallocation();
+ 	}
+ }
+ 
+@@ -631,7 +642,7 @@ void CvCityCitizens::SetForcedAvoidGrowth(bool bAvoidGrowth)
+ 	if(m_bForceAvoidGrowth != bAvoidGrowth)
+ 	{
+ 		m_bForceAvoidGrowth = bAvoidGrowth;
+-		DoReallocateCitizens();
++		RequestReallocation();
+ 	}
+ }
+ 
+@@ -651,7 +662,7 @@ void CvCityCitizens::SetFocusType(CityAIFocusTypes eFocus)
+ 	{
+ 		m_eCityAIFocusTypes = eFocus;
+ 		// Reallocate with our new focus
+-		DoReallocateCitizens();
++		RequestReallocation();
+ 	}
+ }
+ 
+@@ -1048,44 +1059,64 @@ bool CvCityCitizens::IsAIWantSpecialistRightNow()
+ }
+ 
+ /// What is the Building Type the AI likes the Specialist of most right now?
++static const std::vector<BuildingTypes>& GetCachedSpecialistBuildings()
++{
++	static std::vector<BuildingTypes> s_vSpecBuildings;
++	static int s_iCachedGeneration = -1;
++	static int s_iCachedCount = -1;
++	static const CvBuildingEntry* s_pFirst = NULL;
++	const int iNumBuildings = GC.getNumBuildingInfos();
++	const CvBuildingEntry* pFirst = (iNumBuildings > 0) ? GC.getBuildingInfo((BuildingTypes)0) : NULL;
++	if(s_iCachedGeneration != GC.getInfoCacheGeneration() || s_iCachedCount != iNumBuildings || s_pFirst != pFirst)
++	{
++		s_iCachedGeneration = GC.getInfoCacheGeneration();
++		s_vSpecBuildings.clear();
++		s_vSpecBuildings.reserve(24);
++		for(int i = 0; i < iNumBuildings; ++i)
++		{
++			const BuildingTypes eB = static_cast<BuildingTypes>(i);
++			CvBuildingEntry* pkInfo = GC.getBuildingInfo(eB);
++			if(pkInfo && pkInfo->GetSpecialistType() != NO_SPECIALIST && pkInfo->GetSpecialistCount() > 0)
++			{
++				s_vSpecBuildings.push_back(eB);
++			}
++		}
++		s_iCachedCount = iNumBuildings;
++		s_pFirst = pFirst;
++	}
++	return s_vSpecBuildings;
++}
++
+ BuildingTypes CvCityCitizens::GetAIBestSpecialistBuilding(int& iSpecialistValue)
+ {
+ 	BuildingTypes eBestBuilding = NO_BUILDING;
+ 	int iBestSpecialistValue = -1;
+ 	int iBestUnmodifiedSpecialistValue = -1;
+ 
+-	SpecialistTypes eSpecialist;
+-	int iValue;
++	CvCityBuildings* pkCityBuildings = GetCity()->GetCityBuildings();
++	const std::vector<BuildingTypes>& vSpecBuildings = GetCachedSpecialistBuildings();
++	const size_t nSpec = vSpecBuildings.size();
+ 
+-	// Loop through all Buildings
+-	for(int iBuildingLoop = 0; iBuildingLoop < GC.getNumBuildingInfos(); iBuildingLoop++)
++	for(size_t iIdx = 0; iIdx < nSpec; iIdx++)
+ 	{
+-		const BuildingTypes eBuilding = static_cast<BuildingTypes>(iBuildingLoop);
+-		CvBuildingEntry* pkBuildingInfo = GC.getBuildingInfo(eBuilding);
+-
+-		if(pkBuildingInfo)
++		const BuildingTypes eBuilding = vSpecBuildings[iIdx];
++		if(pkCityBuildings->GetNumBuilding(eBuilding) > 0)
+ 		{
+-			// Have this Building in the City?
+-			if(GetCity()->GetCityBuildings()->GetNumBuilding(eBuilding) > 0)
++			if(IsCanAddSpecialistToBuilding(eBuilding))
+ 			{
+-				// Can't add more than the max
+-				if(IsCanAddSpecialistToBuilding(eBuilding))
+-				{
+-					eSpecialist = (SpecialistTypes) pkBuildingInfo->GetSpecialistType();
+-
+-					iValue = GetSpecialistValue(eSpecialist);
++				CvBuildingEntry* pkBuildingInfo = GC.getBuildingInfo(eBuilding);
++				const SpecialistTypes eSpecialist = (SpecialistTypes)pkBuildingInfo->GetSpecialistType();
++				int iValue = GetSpecialistValue(eSpecialist);
+ 
+-					// Add a bit more weight to a Building if it has more slots (10% per).  This will bias the AI to fill a single building over spreading Specialists out
+-					int iTemp = ((GetNumSpecialistsAllowedByBuilding(*pkBuildingInfo) - 1) * iValue * 10);
+-					iTemp /= 100;
+-					iValue += iTemp;
++				int iTemp = ((GetNumSpecialistsAllowedByBuilding(*pkBuildingInfo) - 1) * iValue * 10);
++				iTemp /= 100;
++				iValue += iTemp;
+ 
+-					if(iValue > iBestSpecialistValue)
+-					{
+-						eBestBuilding = eBuilding;
+-						iBestSpecialistValue = iValue;
+-						iBestUnmodifiedSpecialistValue = iValue - iTemp;
+-					}
++				if(iValue > iBestSpecialistValue)
++				{
++					eBestBuilding = eBuilding;
++					iBestSpecialistValue = iValue;
++					iBestUnmodifiedSpecialistValue = iValue - iTemp;
+ 				}
+ 			}
+ 		}
+@@ -1485,65 +1516,65 @@ bool CvCityCitizens::DoRemoveWorstCitizen(bool bRemoveForcedStatus, SpecialistTy
+ /// Find a Plot the City is either working or not, and the best/worst value for it - this function does "double duty" depending on what the user wants to find
+ CvPlot* CvCityCitizens::GetBestCityPlotWithValue(int& iValue, bool bWantBest, bool bWantWorked)
+ {
+-	bool bPlotForceWorked;
+-
+ 	int iBestPlotValue = -1;
+ 	int iBestPlotID = -1;
+-
+-	CvPlot* pLoopPlot;
++	const int iMyCityID = GetCity()->GetID();
+ 
+ 	// Look at all workable Plots
+ #if defined(MOD_GLOBAL_CITY_WORKING)
+-	for(int iPlotLoop = 0; iPlotLoop < GetCity()->GetNumWorkablePlots(); iPlotLoop++)
++	const int iNumPlotsToCheck = GetCity()->GetNumWorkablePlots();
+ #else
+-	for(int iPlotLoop = 0; iPlotLoop < NUM_CITY_PLOTS; iPlotLoop++)
++	const int iNumPlotsToCheck = NUM_CITY_PLOTS;
+ #endif
++	for(int iPlotLoop = 0; iPlotLoop < iNumPlotsToCheck; iPlotLoop++)
+ 	{
+-		if(iPlotLoop != CITY_HOME_PLOT)
++		if(iPlotLoop == CITY_HOME_PLOT)
+ 		{
+-			pLoopPlot = GetCityPlotFromIndex(iPlotLoop);
++			continue;
++		}
+ 
+-			if(pLoopPlot != NULL)
+-			{
+-				// Is this a Plot this City controls?
+-				if(pLoopPlot->getWorkingCity() != NULL && pLoopPlot->getWorkingCity()->GetID() == GetCity()->GetID())
+-				{
+-					// Working the Plot and wanting to work it, or Not working it and wanting to find one to work?
+-					if((IsWorkingPlot(pLoopPlot) && bWantWorked) ||
+-					        (!IsWorkingPlot(pLoopPlot) && !bWantWorked))
+-					{
+-						// Working the Plot or CAN work the Plot?
+-						if(bWantWorked || IsCanWork(pLoopPlot))
+-						{
+-							iValue = GetPlotValue(pLoopPlot, bWantBest);
++		// Working the Plot and wanting to work it, or Not working it and wanting to find one to work?
++		// (read the flag directly: iPlotLoop is the plot's own index, so this is what IsWorkingPlot() would look up)
++		if(m_pabWorkingPlot[iPlotLoop] != bWantWorked)
++		{
++			continue;
++		}
+ 
+-							bPlotForceWorked = IsForcedWorkingPlot(pLoopPlot);
++		CvPlot* pLoopPlot = GetCityPlotFromIndex(iPlotLoop);
++		if(pLoopPlot == NULL)
++		{
++			continue;
++		}
+ 
+-							if(bPlotForceWorked)
+-							{
+-								// Looking for best, unworked Plot: Forced plots are FIRST to be picked
+-								if(bWantBest && !bWantWorked)
+-								{
+-									iValue += 10000;
+-								}
+-								// Looking for worst, worked Plot: Forced plots are LAST to be picked, so make it's value incredibly high
+-								if(!bWantBest && bWantWorked)
+-								{
+-									iValue += 10000;
+-								}
+-							}
++		// Is this a Plot this City controls?
++		CvCity* pWorkingCity = pLoopPlot->getWorkingCity();
++		if(pWorkingCity == NULL || pWorkingCity->GetID() != iMyCityID)
++		{
++			continue;
++		}
+ 
+-							if(iBestPlotValue == -1 ||							// First Plot?
+-							        (bWantBest && iValue > iBestPlotValue) ||		// Best Plot so far?
+-							        (!bWantBest && iValue < iBestPlotValue))			// Worst Plot so far?
+-							{
+-								iBestPlotValue = iValue;
+-								iBestPlotID = iPlotLoop;
+-							}
+-						}
+-					}
++		// Working the Plot or CAN work the Plot?
++		if(bWantWorked || IsCanWork(pLoopPlot))
++		{
++			int iCurValue = GetPlotValue(pLoopPlot, bWantBest);
++
++			if(m_pabForcedWorkingPlot[iPlotLoop])
++			{
++				// Looking for best, unworked Plot: Forced plots are FIRST to be picked
++				// Looking for worst, worked Plot: Forced plots are LAST to be picked, so make it's value incredibly high
++				if((bWantBest && !bWantWorked) || (!bWantBest && bWantWorked))
++				{
++					iCurValue += 10000;
+ 				}
+ 			}
++
++			if(iBestPlotValue == -1 ||							// First Plot?
++			        (bWantBest && iCurValue > iBestPlotValue) ||	// Best Plot so far?
++			        (!bWantBest && iCurValue < iBestPlotValue))		// Worst Plot so far?
++			{
++				iBestPlotValue = iCurValue;
++				iBestPlotID = iPlotLoop;
++			}
+ 		}
+ 	}
+ 
+@@ -1559,33 +1590,92 @@ CvPlot* CvCityCitizens::GetBestCityPlotWithValue(int& iValue, bool bWantBest, bo
+ }
+ 
+ /// Optimize our Citizen Placement
++/// Reallocate now, or (while DoTurn() is setting up the AI focus) remember that one is needed.
++/// DoReallocateCitizens() throws away the whole assignment and rebuilds it from the current settings, so only the last
++/// reallocation before the assignment is looked at matters.
++void CvCityCitizens::RequestReallocation()
++{
++	if(m_bDeferReallocation)
++	{
++		m_bReallocationPending = true;
++	}
++	else
++	{
++		DoReallocateCitizens();
++	}
++}
++
++/// Do a postponed reallocation, if there is one
++void CvCityCitizens::FlushPendingReallocation()
++{
++	if(m_bReallocationPending)
++	{
++		DoReallocateCitizens();
++	}
++}
++
++/// Food surplus of the city as the AI focus logic in DoTurn() needs it (it depends on the current assignment, so catch up first)
++int CvCityCitizens::GetExcessFoodTimes100ForFocus()
++{
++	FlushPendingReallocation();
++	return m_pCity->getYieldRateTimes100(YIELD_FOOD, false) - (m_pCity->foodConsumption() * 100);
++}
++
+ void CvCityCitizens::DoReallocateCitizens()
+ {
++	m_bReallocationPending = false;
++
+ 	// Make sure we don't have more forced working plots than we have citizens working.  If so, clean it up before reallocating
+ 	DoValidateForcedWorkingPlots();
+ 
+ 	// Remove all of the allocated guys
++	// When no default specialists are present (common case), unworking all worked
++	// plots directly is O(36) instead of O(N*36) full plot-yield evaluations in DoRemoveWorstCitizen().
+ 	int iNumCitizensToRemove = GetNumCitizensWorkingPlots();
+-	for(int iWorkerLoop = 0; iWorkerLoop < iNumCitizensToRemove; iWorkerLoop++)
++	if(iNumCitizensToRemove > 0 && GetNumDefaultSpecialists() == 0)
+ 	{
+-		DoRemoveWorstCitizen();
++		const int iMyCityID = GetCity()->GetID();
++#if defined(MOD_GLOBAL_CITY_WORKING)
++		const int iNumPlotsToCheck = GetCity()->GetNumWorkablePlots();
++#else
++		const int iNumPlotsToCheck = NUM_CITY_PLOTS;
++#endif
++		for(int iPlotLoop = 0; iPlotLoop < iNumPlotsToCheck; iPlotLoop++)
++		{
++			if(iPlotLoop == CITY_HOME_PLOT || !m_pabWorkingPlot[iPlotLoop])
++				continue;
++			CvPlot* pLoopPlot = GetCityPlotFromIndex(iPlotLoop);
++			if(pLoopPlot != NULL)
++			{
++				CvCity* pWorkingCity = pLoopPlot->getWorkingCity();
++				if(pWorkingCity != NULL && pWorkingCity->GetID() == iMyCityID)
++				{
++					SetWorkingPlot(pLoopPlot, false);
++				}
++			}
++		}
++		// Handle any rare residual mismatch identically to stock
++		while(GetNumCitizensWorkingPlots() > 0 && DoRemoveWorstCitizen()) {}
++	}
++	else
++	{
++		for(int iWorkerLoop = 0; iWorkerLoop < iNumCitizensToRemove; iWorkerLoop++)
++		{
++			DoRemoveWorstCitizen();
++		}
+ 	}
+ 
+ 	int iSpecialistLoop;
+ 
+-	// Remove Non-Forced Specialists in Buildings
+-	int iNumSpecialistsToRemove;
+-	BuildingTypes eBuilding;
+-	for(int iBuildingLoop = 0; iBuildingLoop < GC.getNumBuildingInfos(); iBuildingLoop++)
++	// Remove Non-Forced Specialists in Buildings (iterate only specialist-capable buildings)
++	CvCityBuildings* pkCityBuildings = GetCity()->GetCityBuildings();
++	const std::vector<BuildingTypes>& vSpecBuildings = GetCachedSpecialistBuildings();
++	for(size_t iIdx = 0; iIdx < vSpecBuildings.size(); iIdx++)
+ 	{
+-		eBuilding = (BuildingTypes) iBuildingLoop;
+-
+-		// Have this Building in the City?
+-		if(GetCity()->GetCityBuildings()->GetNumBuilding(eBuilding) > 0)
++		const BuildingTypes eBuilding = vSpecBuildings[iIdx];
++		if(pkCityBuildings->GetNumBuilding(eBuilding) > 0)
+ 		{
+-			iNumSpecialistsToRemove = GetNumSpecialistsInBuilding(eBuilding) - GetNumForcedSpecialistsInBuilding(eBuilding);	// Don't include Forced guys
+-
+-			// Loop through guys to remove (if there are any)
++			const int iNumSpecialistsToRemove = GetNumSpecialistsInBuilding(eBuilding) - GetNumForcedSpecialistsInBuilding(eBuilding);
+ 			for(iSpecialistLoop = 0; iSpecialistLoop < iNumSpecialistsToRemove; iSpecialistLoop++)
+ 			{
+ 				DoRemoveSpecialistFromBuilding(eBuilding, /*bForced*/ false);
+diff --git a/CvCityCitizens.h b/CvCityCitizens.h
+index 787d4f1..3895a57 100644
+--- a/CvCityCitizens.h
++++ b/CvCityCitizens.h
+@@ -138,6 +138,11 @@ public:
+ 
+ private:
+ 
++	// While DoTurn() sets up the AI focus, reallocations requested by the setters are postponed (see RequestReallocation())
++	void RequestReallocation();
++	void FlushPendingReallocation();
++	int GetExcessFoodTimes100ForFocus();
++
+ 	CvCity* m_pCity;
+ 
+ 	bool m_bAutomated;
+@@ -150,6 +155,10 @@ private:
+ 	CityAIFocusTypes m_eCityAIFocusTypes;
+ 	bool m_bForceAvoidGrowth;
+ 
++	// Transient (never saved): only ever true while CvCityCitizens::DoTurn() is running
++	bool m_bDeferReallocation;
++	bool m_bReallocationPending;
++
+ #if defined(MOD_GLOBAL_CITY_WORKING)
+ 	bool m_pabWorkingPlot[MAX_CITY_PLOTS];
+ 	bool m_pabForcedWorkingPlot[MAX_CITY_PLOTS];
+diff --git a/CvCityStrategyAI.cpp b/CvCityStrategyAI.cpp
+index b136244..4d39df7 100644
+--- a/CvCityStrategyAI.cpp
++++ b/CvCityStrategyAI.cpp
+@@ -1481,6 +1481,59 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry()
+ }
+ #endif
+ 
++// Names of the city strategies that have a trigger test in CvCityStrategyAI::DoTurn(); the position + 1 is the "kind" used by the switch there
++static const char* const s_apszCityStrategyTests[] =
++{
++	"AICITYSTRATEGY_TINY_CITY",
++	"AICITYSTRATEGY_SMALL_CITY",
++	"AICITYSTRATEGY_MEDIUM_CITY",
++	"AICITYSTRATEGY_LARGE_CITY",
++	"AICITYSTRATEGY_LANDLOCKED",
++	"AICITYSTRATEGY_NEED_TILE_IMPROVERS",
++	"AICITYSTRATEGY_WANT_TILE_IMPROVERS",
++	"AICITYSTRATEGY_ENOUGH_TILE_IMPROVERS",
++	"AICITYSTRATEGY_NEED_NAVAL_GROWTH",
++	"AICITYSTRATEGY_NEED_NAVAL_TILE_IMPROVEMENT",
++	"AICITYSTRATEGY_ENOUGH_NAVAL_TILE_IMPROVEMENT",
++	"AICITYSTRATEGY_NEED_IMPROVEMENT_FOOD",
++	"AICITYSTRATEGY_NEED_IMPROVEMENT_PRODUCTION",
++	"AICITYSTRATEGY_HAVE_TRAINING_FACILITY",
++	"AICITYSTRATEGY_CAPITAL_NEED_SETTLER",
++	"AICITYSTRATEGY_CAPITAL_UNDER_THREAT",
++	"AICITYSTRATEGY_FIRST_CULTURE_BUILDING_EMERGENCY",
++	"AICITYSTRATEGY_FIRST_CULTURE_BUILDING",
++	"AICITYSTRATEGY_FIRST_SCIENCE_BUILDING",
++	"AICITYSTRATEGY_FIRST_GOLD_BUILDING",
++	"AICITYSTRATEGY_FIRST_FAITH_BUILDING",
++	"AICITYSTRATEGY_FIRST_PRODUCTION_BUILDING",
++	"AICITYSTRATEGY_UNDER_BLOCKADE",
++	"AICITYSTRATEGY_IS_PUPPET",
++	"AICITYSTRATEGY_MEDIUM_CITY_HIGH_DIFFICULTY",
++	"AICITYSTRATEGY_ORIGINAL_CAPITAL",
++	"AICITYSTRATEGY_RIVER_CITY",
++	"AICITYSTRATEGY_MOUNTAIN_CITY",
++	"AICITYSTRATEGY_FOREST_CITY",
++	"AICITYSTRATEGY_HILL_CITY",
++	"AICITYSTRATEGY_JUNGLE_CITY",
++	"AICITYSTRATEGY_COAST_CITY",
++	"AICITYSTRATEGY_MANY_TECHS_STOLEN",
++	"AICITYSTRATEGY_KEY_SCIENCE_CITY",
++	"AICITYSTRATEGY_GOOD_GP_CITY",
++	"AICITYSTRATEGY_NEED_INTERNATIONAL_LAND_TRADE_ROUTE",
++	"AICITYSTRATEGY_NO_NEED_INTERNATIONAL_LAND_TRADE_ROUTE",
++	"AICITYSTRATEGY_NEED_INTERNATIONAL_SEA_TRADE_ROUTE",
++	"AICITYSTRATEGY_NO_NEED_INTERNATIONAL_SEA_TRADE_ROUTE",
++	"AICITYSTRATEGY_INTERNATIONAL_TRADE_DESTINATION",
++	"AICITYSTRATEGY_INTERNATIONAL_TRADE_ORIGIN",
++	"AICITYSTRATEGY_NEED_CULTURE_BUILDING",
++	"AICITYSTRATEGY_NEED_TOURISM_BUILDING",
++	"AICITYSTRATEGY_GOOD_AIRLIFT_CITY",
++#if defined(MOD_DIPLOMACY_CITYSTATES)
++	"AICITYSTRATEGY_NEED_DIPLOMATS",
++	"AICITYSTRATEGY_NEED_DIPLOMATS_CRITICAL",
++#endif
++};
++
+ /// Called every turn to see what CityStrategies this City should using (or not)
+ void CvCityStrategyAI::DoTurn()
+ {
+@@ -1489,8 +1542,42 @@ void CvCityStrategyAI::DoTurn()
+ 
+ 	int iCityStrategiesLoop = 0;
+ 
++	// Work out once per strategy table (not once per city and turn) which trigger test each strategy uses,
++	// instead of building a CvString and comparing it against every name for every strategy
++	CvAICityStrategies* pAllStrategies = GetAICityStrategies();
++	const int iNumCityStrategies = pAllStrategies->GetNumAICityStrategies();
++	static int s_iCachedGeneration = -1;
++	static int s_iCachedNumCityStrats = -1;
++	static const void* s_pCachedCityStrat0 = NULL;
++	static std::vector<int> s_aiCityStratKind;
++	const void* pCityStrat0 = (iNumCityStrategies > 0) ? (const void*)pAllStrategies->GetEntry(0) : NULL;
++	if(s_iCachedGeneration != GC.getInfoCacheGeneration() || s_iCachedNumCityStrats != iNumCityStrategies || s_pCachedCityStrat0 != pCityStrat0)
++	{
++		s_iCachedGeneration = GC.getInfoCacheGeneration();
++		s_iCachedNumCityStrats = iNumCityStrategies;
++		s_pCachedCityStrat0 = pCityStrat0;
++		s_aiCityStratKind.assign(iNumCityStrategies, 0);
++		const int iNumTests = (int)(sizeof(s_apszCityStrategyTests) / sizeof(s_apszCityStrategyTests[0]));
++		for(int iK = 0; iK < iNumCityStrategies; ++iK)
++		{
++			CvAICityStrategyEntry* pEntry = pAllStrategies->GetEntry(iK);
++			const char* szType = pEntry ? pEntry->GetType() : NULL;
++			if(szType)
++			{
++				for(int iT = 0; iT < iNumTests; ++iT)
++				{
++					if(s_apszCityStrategyTests[iT] != NULL && strcmp(szType, s_apszCityStrategyTests[iT]) == 0)
++					{
++						s_aiCityStratKind[iK] = iT + 1;
++						break;
++					}
++				}
++			}
++		}
++	}
++
+ 	// Loop through all CityStrategies
+-	for(iCityStrategiesLoop = 0; iCityStrategiesLoop < GetAICityStrategies()->GetNumAICityStrategies(); iCityStrategiesLoop++)
++	for(iCityStrategiesLoop = 0; iCityStrategiesLoop < iNumCityStrategies; iCityStrategiesLoop++)
+ 	{
+ 		AICityStrategyTypes eCityStrategy = (AICityStrategyTypes) iCityStrategiesLoop;
+ 		CvAICityStrategyEntry* pCityStrategy = GetAICityStrategies()->GetEntry(iCityStrategiesLoop);
+@@ -1566,104 +1653,152 @@ void CvCityStrategyAI::DoTurn()
+ 			// Strategy isn't obsolete, so test triggers as normal
+ 			else
+ 			{
+-				CvString strStrategyName = (CvString) pCityStrategy->GetType();
+-
+-				// Check all of the CityStrategy Triggers
+-				if(strStrategyName == "AICITYSTRATEGY_TINY_CITY")
++				// Which trigger test belongs to this strategy (looked up once per strategy table, see the start of DoTurn())
++				switch(s_aiCityStratKind[iCityStrategiesLoop])
++				{
++				case 1:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_TinyCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_SMALL_CITY")
++					break;
++				case 2:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_SmallCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_MEDIUM_CITY")
++					break;
++				case 3:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MediumCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_LARGE_CITY")
++					break;
++				case 4:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_LargeCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_LANDLOCKED")
++					break;
++				case 5:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_Landlocked(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_TILE_IMPROVERS")
++					break;
++				case 6:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedTileImprovers(eCityStrategy, GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_WANT_TILE_IMPROVERS")
++					break;
++				case 7:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_WantTileImprovers(eCityStrategy, GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_ENOUGH_TILE_IMPROVERS")
++					break;
++				case 8:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_EnoughTileImprovers(eCityStrategy, GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_NAVAL_GROWTH")
++					break;
++				case 9:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedNavalGrowth(eCityStrategy, GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_NAVAL_TILE_IMPROVEMENT")
++					break;
++				case 10:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedNavalTileImprovement(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_ENOUGH_NAVAL_TILE_IMPROVEMENT")
++					break;
++				case 11:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_EnoughNavalTileImprovement(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_IMPROVEMENT_FOOD")
++					break;
++				case 12:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedImprovement(GetCity(), YIELD_FOOD);
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_IMPROVEMENT_PRODUCTION")
++					break;
++				case 13:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedImprovement(GetCity(), YIELD_PRODUCTION);
+-				else if(strStrategyName == "AICITYSTRATEGY_HAVE_TRAINING_FACILITY")
++					break;
++				case 14:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_HaveTrainingFacility(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_CAPITAL_NEED_SETTLER")
++					break;
++				case 15:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(eCityStrategy, GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_CAPITAL_UNDER_THREAT")
++					break;
++				case 16:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CapitalUnderThreat(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_CULTURE_BUILDING_EMERGENCY")
++					break;
++				case 17:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstCultureBuildingEmergency(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_CULTURE_BUILDING")
++					break;
++				case 18:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstCultureBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_SCIENCE_BUILDING")
++					break;
++				case 19:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstScienceBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_GOLD_BUILDING")
++					break;
++				case 20:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstGoldBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_FAITH_BUILDING")
++					break;
++				case 21:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstFaithBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FIRST_PRODUCTION_BUILDING")
++					break;
++				case 22:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_FirstProductionBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_UNDER_BLOCKADE")
++					break;
++				case 23:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_UnderBlockade(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_IS_PUPPET")
++					break;
++				case 24:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsPuppet(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_MEDIUM_CITY_HIGH_DIFFICULTY")
++					break;
++				case 25:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MediumCityHighDifficulty(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_ORIGINAL_CAPITAL")
++					break;
++				case 26:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_OriginalCapital(GetCity());
+-
+-				else if(strStrategyName == "AICITYSTRATEGY_RIVER_CITY")
++					break;
++				case 27:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_RiverCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_MOUNTAIN_CITY")
++					break;
++				case 28:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_MountainCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_FOREST_CITY")
++					break;
++				case 29:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_ForestCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_HILL_CITY")
++					break;
++				case 30:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_HillCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_JUNGLE_CITY")
++					break;
++				case 31:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_JungleCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_COAST_CITY")
++					break;
++				case 32:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_CoastCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_MANY_TECHS_STOLEN")
++					break;
++				case 33:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_ManyTechsStolen(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_KEY_SCIENCE_CITY")
++					break;
++				case 34:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_KeyScienceCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_GOOD_GP_CITY")
++					break;
++				case 35:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_GoodGPCity(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_INTERNATIONAL_LAND_TRADE_ROUTE")
++					break;
++				case 36:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute(GetCity(), DOMAIN_LAND);
+-				else if(strStrategyName == "AICITYSTRATEGY_NO_NEED_INTERNATIONAL_LAND_TRADE_ROUTE")
++					break;
++				case 37:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute(GetCity(), DOMAIN_LAND);
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_INTERNATIONAL_SEA_TRADE_ROUTE")
++					break;
++				case 38:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute(GetCity(), DOMAIN_SEA);
+-				else if(strStrategyName == "AICITYSTRATEGY_NO_NEED_INTERNATIONAL_SEA_TRADE_ROUTE")
++					break;
++				case 39:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute(GetCity(), DOMAIN_SEA);
+-				else if(strStrategyName == "AICITYSTRATEGY_INTERNATIONAL_TRADE_DESTINATION")
++					break;
++				case 40:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsInternationalTradeDestination(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_INTERNATIONAL_TRADE_ORIGIN")
++					break;
++				case 41:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_IsInternationalTradeOrigin(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_CULTURE_BUILDING")
++					break;
++				case 42:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedCultureBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_NEED_TOURISM_BUILDING")
++					break;
++				case 43:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedTourismBuilding(GetCity());
+-				else if(strStrategyName == "AICITYSTRATEGY_GOOD_AIRLIFT_CITY")
++					break;
++				case 44:
+ 					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_GoodAirliftCity(GetCity());
++					break;
+ #if defined(MOD_DIPLOMACY_CITYSTATES)
+-				else if(MOD_DIPLOMACY_CITYSTATES && strStrategyName == "AICITYSTRATEGY_NEED_DIPLOMATS")
+-					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomats(GetCity()); 
+-				else if(MOD_DIPLOMACY_CITYSTATES && strStrategyName == "AICITYSTRATEGY_NEED_DIPLOMATS_CRITICAL")
+-					bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomatsCritical(GetCity()); 
++				case 45:
++					if(MOD_DIPLOMACY_CITYSTATES) { bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomats(GetCity()); }
++					break;
++				case 46:
++					if(MOD_DIPLOMACY_CITYSTATES) { bStrategyShouldBeActive = CityStrategyAIHelpers::IsTestCityStrategy_NeedDiplomatsCritical(GetCity()); }
++					break;
+ #endif
++				default:
++					break;
++				}
+ 
+ 				// Check Lua hook
+ 				ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+@@ -3004,7 +3139,20 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(AICityStrategy
+ 			if((iCitiesPlusSettlers) < 3)
+ 			{
+ 
+-				AICityStrategyTypes eUnderThreat = (AICityStrategyTypes) GC.getInfoTypeForString("AICITYSTRATEGY_CAPITAL_UNDER_THREAT");
++				// Cache the strategy ids (looked up by name); rebuilt whenever the game data is reloaded
++				static int s_iGenCSCap = -1;
++				static int s_iNumCSCap = -1;
++				static AICityStrategyTypes s_eUnderThreat = NO_AICITYSTRATEGY;
++				static MilitaryAIStrategyTypes s_eWarMob = NO_MILITARYAISTRATEGY;
++				const int iNumCSNow = GC.getNumAICityStrategyInfos();
++				if(s_iGenCSCap != GC.getInfoCacheGeneration() || s_iNumCSCap != iNumCSNow)
++				{
++					s_iGenCSCap = GC.getInfoCacheGeneration();
++					s_iNumCSCap = iNumCSNow;
++					s_eUnderThreat = (AICityStrategyTypes) GC.getInfoTypeForString("AICITYSTRATEGY_CAPITAL_UNDER_THREAT");
++					s_eWarMob = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
++				}
++				AICityStrategyTypes eUnderThreat = s_eUnderThreat;
+ 				if(eUnderThreat != NO_AICITYSTRATEGY)
+ 				{
+ 					if(GC.getGame().getGameTurn() > 50 && pCity->GetCityStrategyAI()->IsUsingCityStrategy(eUnderThreat))
+@@ -3013,7 +3161,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_CapitalNeedSettler(AICityStrategy
+ 					}
+ 				}
+ 
+-				MilitaryAIStrategyTypes eMilStrategy = (MilitaryAIStrategyTypes) GC.getInfoTypeForString("MILITARYAISTRATEGY_WAR_MOBILIZATION");
++				MilitaryAIStrategyTypes eMilStrategy = s_eWarMob;
+ 				if(eMilStrategy != NO_MILITARYAISTRATEGY && kPlayer.GetMilitaryAI()->IsUsingStrategy(eMilStrategy))
+ 				{
+ 					// this is very risky, if this war fails, the civ lost the entire game as they have no backup plan
+@@ -3477,29 +3625,45 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_GoodGPCity(CvCity* pCity)
+ 					// Player mod
+ 					iMod += pCity->GetPlayer()->getGreatPeopleRateModifier();
+ 
+-					// Trait mod to this specific class
+-					if ((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_SCIENTIST"))
++					// Cache the great person unit class ids (looked up by name); rebuilt whenever the game data is reloaded
++					static int s_iGenUC = -1;
++					static int s_iCachedNumUC = -1;
++					static int s_eUCSci = -1, s_eUCWri = -1, s_eUCArt = -1, s_eUCMus = -1, s_eUCMer = -1, s_eUCEng = -1;
++					const int iNumUCNow = GC.getNumUnitClassInfos();
++					if(s_iGenUC != GC.getInfoCacheGeneration() || s_iCachedNumUC != iNumUCNow)
++					{
++						s_iGenUC = GC.getInfoCacheGeneration();
++						s_iCachedNumUC = iNumUCNow;
++						s_eUCSci = GC.getInfoTypeForString("UNITCLASS_SCIENTIST");
++						s_eUCWri = GC.getInfoTypeForString("UNITCLASS_WRITER");
++						s_eUCArt = GC.getInfoTypeForString("UNITCLASS_ARTIST");
++						s_eUCMus = GC.getInfoTypeForString("UNITCLASS_MUSICIAN");
++						s_eUCMer = GC.getInfoTypeForString("UNITCLASS_MERCHANT");
++						s_eUCEng = GC.getInfoTypeForString("UNITCLASS_ENGINEER");
++					}
++					const int eGPUC = pkSpecialistInfo->getGreatPeopleUnitClass();
++					if(eGPUC == s_eUCSci)
+ 					{
+ 						iMod += pCity->GetPlayer()->GetPlayerTraits()->GetGreatScientistRateModifier();
+ 						iMod += pCity->GetPlayer()->getGreatScientistRateModifier();
+ 					}
+-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_WRITER"))
++					else if(eGPUC == s_eUCWri)
+ 					{
+ 						iMod += pCity->GetPlayer()->getGreatWriterRateModifier();
+-					}					
+-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_ARTIST"))
++					}
++					else if(eGPUC == s_eUCArt)
+ 					{
+ 						iMod += pCity->GetPlayer()->getGreatArtistRateModifier();
+-					}					
+-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_MUSICIAN"))
++					}
++					else if(eGPUC == s_eUCMus)
+ 					{
+ 						iMod += pCity->GetPlayer()->getGreatMusicianRateModifier();
+ 					}
+-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_MERCHANT"))
++					else if(eGPUC == s_eUCMer)
+ 					{
+ 						iMod += pCity->GetPlayer()->getGreatMerchantRateModifier();
+ 					}
+-					else if((UnitClassTypes)pkSpecialistInfo->getGreatPeopleUnitClass() == GC.getInfoTypeForString("UNITCLASS_ENGINEER"))
++					else if(eGPUC == s_eUCEng)
+ 					{
+ 						iMod += pCity->GetPlayer()->getGreatEngineerRateModifier();
+ 					}
+@@ -3537,7 +3701,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NeedInternationalTradeRoute (CvCi
+ 		return false;
+ 	}
+ 
+-	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
++	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
+ 	{
+ 		return false;
+ 	}
+@@ -3555,7 +3719,7 @@ bool CityStrategyAIHelpers::IsTestCityStrategy_NoNeedInternationalTradeRoute (Cv
+ 		return true;
+ 	}
+ 
+-	if (pTrade->GetNumPotentialConnections(pCity, eDomain) <= 0)
++	if (!pTrade->HasAnyPotentialConnection(pCity, eDomain))
+ 	{
+ 		return true;
+ 	}
