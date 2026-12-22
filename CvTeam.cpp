@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -1214,6 +1214,29 @@ bool CvTeam::canDeclareWar(TeamTypes eTeam) const
 		{
 			// Check the result.
 			if(bResult == false)
+			{
+				return false;
+			}
+		}
+	}
+
+	// Stop AI from declaring war on major civs it is friendly with
+	for (int i = 0; i < MAX_MAJOR_CIVS; i++)
+	{
+		CvPlayer &kUs = GET_PLAYER((PlayerTypes)i);
+		if (!kUs.isAlive() || kUs.getTeam() != GetID() || kUs.isHuman())
+			continue;
+
+		for (int j = 0; j < MAX_MAJOR_CIVS; j++)
+		{
+			PlayerTypes eThem = (PlayerTypes)j;
+			CvPlayer &kThem = GET_PLAYER(eThem);
+			if (!kThem.isAlive() || kThem.getTeam() != eTeam)
+				continue;
+
+			CvDiplomacyAI *pDiplo = kUs.GetDiplomacyAI();
+			if (pDiplo->IsDoFAccepted(eThem) ||
+				pDiplo->GetMajorCivApproach(eThem, /*bHideTrueFeelings*/ false) == MAJOR_CIV_APPROACH_FRIENDLY)
 			{
 				return false;
 			}
