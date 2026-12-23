@@ -24570,6 +24570,8 @@ void CvUnit::AI_setUnitAIType(UnitAITypes eNewValue)
 void CvUnit::AI_promote()
 {
 	VALIDATE_OBJECT
+	if(!isPromotionReady())
+	return;
 	PromotionTypes eBestPromotion;
 	int iValue;
 	int iBestValue;
