@@ -1001,7 +1001,23 @@ void CvDangerPlots::Read(FDataStream& kStream)
 		kStream >> m_DangerPlots[i];
 	}
 
-	m_bDirty = false;
+	const int iMapPlots = GC.getMap().numPlots();
+	if (m_bArrayAllocated && iGridSize != iMapPlots)
+	{
+		m_DangerPlots.resize(iMapPlots > 0 ? iMapPlots : 0);
+		for (int i = 0; i < iMapPlots; i++)
+		{
+			m_DangerPlots[i] = 0;
+		}
+		m_bArrayAllocated = (iMapPlots > 0);
+	}
+	else if (iGridSize == 0)
+	{
+		m_bArrayAllocated = false;
+	}
+
+	// m_bDirty is not serialized; mark allocated arrays dirty so all MP peers rebuild identically after load
+	m_bDirty = m_bArrayAllocated;
 }
 
 /// writes out danger plots info
