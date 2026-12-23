@@ -1315,7 +1315,8 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry()
 	bool bEnoughSettlers = kPlayer.GetEconomicAI()->IsUsingStrategy(eStrategyEnoughSettlers);
 
 	// Check units for operations first
-	eUnitForOperation = m_pCity->GetUnitForOperation();
+	// eUnitForOperation = m_pCity->GetUnitForOperation();
+	eUnitForOperation = NO_UNIT;
 	if(eUnitForOperation != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_OPERATION;
@@ -1360,7 +1361,8 @@ CvCityBuildable CvCityStrategyAI::ChooseHurry()
 	}
 
 	// Next units for sneak attack armies
-	eUnitForArmy = kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
+	// eUnitForArmy = kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
+	eUnitForArmy = NO_UNIT;
 	if(eUnitForArmy != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_ARMY;

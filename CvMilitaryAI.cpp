@@ -904,6 +904,9 @@ CvAIOperation* CvMilitaryAI::GetPureNavalAttackOperation(PlayerTypes eEnemy)
 /// Spend money to quickly add a unit to a city
 CvUnit* CvMilitaryAI::BuyEmergencyUnit(UnitAITypes eUnitType, CvCity* pCity)
 {
+	// Military units can't be purchased in this mod
+	return NULL;
+
 	bool bIsVenice = m_pPlayer->GetPlayerTraits()->IsNoAnnexing();
 
 	// No units in puppet cities except for Venice!
@@ -3530,6 +3533,9 @@ void CvMilitaryAI::MakeEmergencyPurchases()
 /// Spend money on units/buildings to supply units that can fuel future military operations
 void CvMilitaryAI::MakeOffensivePurchases()
 {
+	// Military units can't be purchased in this mod
+	return;	
+	
 	AI_PERF_FORMAT("Military-AI-perf.csv", ("MakeOffensivePurchases, Turn %03d, %s", GC.getGame().getElapsedGameTurns(), m_pPlayer->getCivilizationShortDescription()) );
 
 	CvUnit *pUnit;
