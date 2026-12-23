@@ -741,7 +741,7 @@ double CvCityStrategyAI::GetDeficientYieldValue(YieldTypes eYieldType)
 }
 
 /// Pick the next build for a city (unit, building or wonder)
-void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgnoreBldg /* = NO_BUILDING */, UnitTypes eIgnoreUnit/*  = NO_UNIT */)
+void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgnoreBldg /* = NO_BUILDING */, UnitTypes eIgnoreUnit /*  = NO_UNIT */)
 {
 	RandomNumberDelegate fcn;
 	int iBldgLoop, iUnitLoop, iProjectLoop, iProcessLoop, iTempWeight;
@@ -750,13 +750,13 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	UnitTypes eUnitForOperation;
 	UnitTypes eUnitForArmy;
 
-	CvPlayerAI& kPlayer = GET_PLAYER(m_pCity->getOwner());
-	CvDiplomacyAI* pDiploAI = kPlayer.GetDiplomacyAI();
+	CvPlayerAI &kPlayer = GET_PLAYER(m_pCity->getOwner());
+	CvDiplomacyAI *pDiploAI = kPlayer.GetDiplomacyAI();
 
-	//int iSettlersOnMap = kPlayer.GetNumUnitsWithUnitAI(UNITAI_SETTLE, true);
+	// int iSettlersOnMap = kPlayer.GetNumUnitsWithUnitAI(UNITAI_SETTLE, true);
 
 	// Use the asynchronous random number generate if "no random" is set
-	if(bUseAsyncRandom)
+	if (bUseAsyncRandom)
 	{
 		fcn = MakeDelegate(&GC.getGame(), &CvGame::getAsyncRandNum);
 	}
@@ -768,15 +768,17 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	// Reset vector holding items we can currently build
 	m_Buildables.clear();
 
-	EconomicAIStrategyTypes eStrategyEnoughSettlers = (EconomicAIStrategyTypes) GC.getInfoTypeForString("ECONOMICAISTRATEGY_ENOUGH_EXPANSION");
+	EconomicAIStrategyTypes eStrategyEnoughSettlers = (EconomicAIStrategyTypes)GC.getInfoTypeForString("ECONOMICAISTRATEGY_ENOUGH_EXPANSION");
 	bool bEnoughSettlers = kPlayer.GetEconomicAI()->IsUsingStrategy(eStrategyEnoughSettlers);
 
 	// Check units for operations first
 	// City-states never choose units to train
 	const bool bSkipUnits = kPlayer.isMinorCiv();
+	// AI empires over the supply limit only build trade units
+	const bool bOverSupply = !bSkipUnits && !kPlayer.isHuman() && kPlayer.GetNumUnitsOutOfSupply() > 0;
 
-	eUnitForOperation = bSkipUnits ? NO_UNIT : m_pCity->GetUnitForOperation();
-	if(eUnitForOperation != NO_UNIT)
+	eUnitForOperation = (bSkipUnits || bOverSupply) ? NO_UNIT : m_pCity->GetUnitForOperation();
+	if (eUnitForOperation != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_OPERATION;
 		buildable.m_iIndex = (int)eUnitForOperation;
@@ -785,7 +787,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 		int iOffenseFlavor = kPlayer.GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE")) + kPlayer.GetMilitaryAI()->GetNumberOfTimesOpsBuildSkippedOver();
 		iTempWeight += (GC.getAI_CITYSTRATEGY_OPERATION_UNIT_FLAVOR_MULTIPLIER() * iOffenseFlavor);
 
-		if(GetSpecialization() != NO_CITY_SPECIALIZATION && GC.getCitySpecializationInfo(GetSpecialization())->IsOperationUnitProvider())
+		if (GetSpecialization() != NO_CITY_SPECIALIZATION && GC.getCitySpecializationInfo(GetSpecialization())->IsOperationUnitProvider())
 		{
 			iTempWeight *= 5;
 		}
@@ -793,10 +795,10 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 		// add in the weight of this unit as if I were deciding to build it without having a reason
 		iTempWeight += m_pUnitProductionAI->GetWeight(eUnitForOperation);
 
-		CvUnitEntry* pkUnitEntry = GC.getUnitInfo(eUnitForOperation);
-		if(pkUnitEntry && pkUnitEntry->GetDefaultUnitAIType() == UNITAI_SETTLE)
+		CvUnitEntry *pkUnitEntry = GC.getUnitInfo(eUnitForOperation);
+		if (pkUnitEntry && pkUnitEntry->GetDefaultUnitAIType() == UNITAI_SETTLE)
 		{
-			if(bEnoughSettlers)
+			if (bEnoughSettlers)
 			{
 				iTempWeight = 0;
 			}
@@ -804,7 +806,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			{
 				int iBestArea, iSecondBestArea;
 				int iNumGoodAreas = kPlayer.GetBestSettleAreas(kPlayer.GetEconomicAI()->GetMinimumSettleFertility(), iBestArea, iSecondBestArea);
-				if(iNumGoodAreas == 0)
+				if (iNumGoodAreas == 0)
 				{
 					iTempWeight = 0;
 				}
@@ -822,19 +824,18 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			m_Buildables.push_back(buildable, iTempWeight);
 			kPlayer.GetMilitaryAI()->BumpNumberOfTimesOpsBuildSkippedOver();
 		}
-
 	}
 
 	// Next units for sneak attack armies
-	eUnitForArmy = bSkipUnits ? NO_UNIT : kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
-	if(eUnitForArmy != NO_UNIT)
+	eUnitForArmy = (bSkipUnits || bOverSupply) ? NO_UNIT : kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
+	if (eUnitForArmy != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_ARMY;
 		buildable.m_iIndex = (int)eUnitForArmy;
 		buildable.m_iTurnsToConstruct = GetCity()->getProductionTurnsLeft(eUnitForArmy, 0);
 		iTempWeight = GC.getAI_CITYSTRATEGY_ARMY_UNIT_BASE_WEIGHT();
 		int iOffenseFlavor = kPlayer.GetGrandStrategyAI()->GetPersonalityAndGrandStrategy((FlavorTypes)GC.getInfoTypeForString("FLAVOR_OFFENSE"));
-		int iBonusMultiplier = max(1,GC.getGame().getHandicapInfo().GetID() - 5); // more at the higher difficulties
+		int iBonusMultiplier = max(1, GC.getGame().getHandicapInfo().GetID() - 5); // more at the higher difficulties
 		iTempWeight += (GC.getAI_CITYSTRATEGY_OPERATION_UNIT_FLAVOR_MULTIPLIER() * iOffenseFlavor * iBonusMultiplier);
 		// add in the weight of this unit as if I were deciding to build it without having a reason
 		iTempWeight += m_pUnitProductionAI->GetWeight(eUnitForArmy);
@@ -852,17 +853,17 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	}
 
 	// Loop through adding the available buildings
-	for(iBldgLoop = 0; iBldgLoop < GC.GetGameBuildings()->GetNumBuildings(); iBldgLoop++)
+	for (iBldgLoop = 0; iBldgLoop < GC.GetGameBuildings()->GetNumBuildings(); iBldgLoop++)
 	{
 		const BuildingTypes eLoopBuilding = static_cast<BuildingTypes>(iBldgLoop);
-		CvBuildingEntry* pkBuildingInfo = GC.getBuildingInfo(eLoopBuilding);
+		CvBuildingEntry *pkBuildingInfo = GC.getBuildingInfo(eLoopBuilding);
 
-		//Skip if null
-		if(pkBuildingInfo == NULL)
+		// Skip if null
+		if (pkBuildingInfo == NULL)
 			continue;
 
 		// Make sure this building can be built now
-		if(iBldgLoop != eIgnoreBldg && m_pCity->canConstruct(eLoopBuilding))
+		if (iBldgLoop != eIgnoreBldg && m_pCity->canConstruct(eLoopBuilding))
 		{
 			buildable.m_eBuildableType = CITY_BUILDABLE_BUILDING;
 			buildable.m_iIndex = iBldgLoop;
@@ -871,7 +872,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			iTempWeight = m_pBuildingProductionAI->GetWeight(eLoopBuilding);
 
 			// Don't build the UN if you aren't going for the diplo victory
-			if(pkBuildingInfo->IsDiplomaticVoting())
+			if (pkBuildingInfo->IsDiplomaticVoting())
 			{
 				int iVotesNeededToWin = GC.getGame().GetVotesNeededForDiploVictory();
 				int iSecuredVotes = 0;
@@ -881,25 +882,25 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 				// Loop through Players to see if they'll vote for this player
 				PlayerTypes eLoopPlayer;
 				TeamTypes eLoopTeam;
-				for(int iPlayerLoop = 0; iPlayerLoop < MAX_CIV_PLAYERS; iPlayerLoop++)
+				for (int iPlayerLoop = 0; iPlayerLoop < MAX_CIV_PLAYERS; iPlayerLoop++)
 				{
-					eLoopPlayer = (PlayerTypes) iPlayerLoop;
+					eLoopPlayer = (PlayerTypes)iPlayerLoop;
 
-					if(GET_PLAYER(eLoopPlayer).isAlive())
+					if (GET_PLAYER(eLoopPlayer).isAlive())
 					{
 						eLoopTeam = GET_PLAYER(eLoopPlayer).getTeam();
 
 						// Liberated?
-						if(GET_TEAM(eLoopTeam).GetLiberatedByTeam() == myTeamID)
+						if (GET_TEAM(eLoopTeam).GetLiberatedByTeam() == myTeamID)
 						{
 							iSecuredVotes++;
 						}
 
 						// Minor civ?
-						else if(GET_PLAYER(eLoopPlayer).isMinorCiv())
+						else if (GET_PLAYER(eLoopPlayer).isMinorCiv())
 						{
 							// Best Relations?
-							if(GET_PLAYER(eLoopPlayer).GetMinorCivAI()->GetAlly() == myPlayerID)
+							if (GET_PLAYER(eLoopPlayer).GetMinorCivAI()->GetAlly() == myPlayerID)
 							{
 								iSecuredVotes++;
 							}
@@ -909,52 +910,52 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 
 				int iNumberOfPlayersWeNeedToBuyOff = MAX(0, iVotesNeededToWin - iSecuredVotes);
 
-				if(!pDiploAI  || !pDiploAI->IsGoingForDiploVictory() || kPlayer.GetTreasury()->GetGold() < iNumberOfPlayersWeNeedToBuyOff * 500)
+				if (!pDiploAI || !pDiploAI->IsGoingForDiploVictory() || kPlayer.GetTreasury()->GetGold() < iNumberOfPlayersWeNeedToBuyOff * 500)
 				{
 					iTempWeight = 0;
 				}
 			}
 
 			// If the City is a puppet, it avoids Wonders (because the human can't change it if he wants to build it somewhere else!)
-			if(GetCity()->IsPuppet())
+			if (GetCity()->IsPuppet())
 			{
-				const CvBuildingClassInfo& kBuildingClassInfo = pkBuildingInfo->GetBuildingClassInfo();
+				const CvBuildingClassInfo &kBuildingClassInfo = pkBuildingInfo->GetBuildingClassInfo();
 
-				if(isWorldWonderClass(kBuildingClassInfo) || isTeamWonderClass(kBuildingClassInfo) || isNationalWonderClass(kBuildingClassInfo) || isLimitedWonderClass(kBuildingClassInfo))
+				if (isWorldWonderClass(kBuildingClassInfo) || isTeamWonderClass(kBuildingClassInfo) || isNationalWonderClass(kBuildingClassInfo) || isLimitedWonderClass(kBuildingClassInfo))
 				{
 					iTempWeight = 0;
 				}
-				
+
 #if defined(MOD_AI_SMART_V3)
 				if (!MOD_AI_SMART_V3)
 #endif
-				// it also avoids military training buildings - since it can't build units
-				if(pkBuildingInfo->GetDomainFreeExperience(DOMAIN_LAND))
-				{
-					iTempWeight = 0;
-				}
+					// it also avoids military training buildings - since it can't build units
+					if (pkBuildingInfo->GetDomainFreeExperience(DOMAIN_LAND))
+					{
+						iTempWeight = 0;
+					}
 				// they also like stuff that won't burden the empire with maintenance costs
-				if(pkBuildingInfo->GetGoldMaintenance() == 0)
+				if (pkBuildingInfo->GetGoldMaintenance() == 0)
 				{
 					iTempWeight *= 2;
 				}
 				// and they avoid any buildings that require resources
 				int iNumResources = GC.getNumResourceInfos();
-				for(int iResourceLoop = 0; iResourceLoop < iNumResources; iResourceLoop++)
+				for (int iResourceLoop = 0; iResourceLoop < iNumResources; iResourceLoop++)
 				{
-					if(pkBuildingInfo->GetResourceQuantityRequirement(iResourceLoop) > 0)
+					if (pkBuildingInfo->GetResourceQuantityRequirement(iResourceLoop) > 0)
 					{
 						iTempWeight = 0;
 					}
 				}
 			}
-			
+
 #if defined(MOD_AI_SMART_V3)
 			if (MOD_AI_SMART_V3)
 			{
-				const CvBuildingClassInfo& kbClassInfo = pkBuildingInfo->GetBuildingClassInfo();
+				const CvBuildingClassInfo &kbClassInfo = pkBuildingInfo->GetBuildingClassInfo();
 				// Buiding that only can produce one in empire? (National/World wonder)
-				if((kbClassInfo.getMaxPlayerInstances() == 1) || (kbClassInfo.getMaxGlobalInstances() == 1))
+				if ((kbClassInfo.getMaxPlayerInstances() == 1) || (kbClassInfo.getMaxGlobalInstances() == 1))
 				{
 					// All worls wonders have a specific restriction behavior.
 					bool bIsWorldWonder = kbClassInfo.getMaxGlobalInstances() == 1;
@@ -981,11 +982,11 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 					bool bOtherNationalWonder = !bIsWorldWonder && !bRequireHolyCity && !bIsCultureRelatedBuilding && !bIsScienceBoostBuilding && !bIsGreatPeopleProvider && !bIsGreatPleopleBooster && !bIsTradeRouteBooster;
 
 					CvWeightedVector<CvCity *, SAFE_ESTIMATE_NUM_CITIES, true> weightedCityList;
-					CvCity* pLoopCity = NULL;
+					CvCity *pLoopCity = NULL;
 					int iLoop = 0;
 					int nonPuppetCities = 0;
 					// Lets check some values in all cities.
-					for(pLoopCity = kPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kPlayer.nextCity(&iLoop))
+					for (pLoopCity = kPlayer.firstCity(&iLoop); pLoopCity != NULL; pLoopCity = kPlayer.nextCity(&iLoop))
 					{
 						if (!pLoopCity->IsPuppet())
 						{
@@ -1005,7 +1006,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 								{
 									cityScore += pLoopCity->getJONSCulturePerTurn();
 								}
-								if(bIsScienceBoostBuilding)
+								if (bIsScienceBoostBuilding)
 								{
 									cityScore += pLoopCity->getYieldRate(YIELD_SCIENCE, true);
 								}
@@ -1015,7 +1016,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 									if (gpCount > 2)
 									{
 										cityScore += (gpCount * 20);
-									}								
+									}
 								}
 								if (bIsGreatPeopleProvider)
 								{
@@ -1023,12 +1024,12 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 									if (gpScore > 7)
 									{
 										cityScore += (gpScore * 5);
-									}								
+									}
 								}
 								if (bIsTradeRouteBooster)
 								{
-									CvPlayerTrade* pTrade = GET_PLAYER(m_pCity->getOwner()).GetTrade();
-									if(pTrade)
+									CvPlayerTrade *pTrade = GET_PLAYER(m_pCity->getOwner()).GetTrade();
+									if (pTrade)
 									{
 										int iLandTrade = pTrade->GetNumPotentialConnections(pLoopCity, DOMAIN_LAND);
 										int iSeaTrade = pTrade->GetNumPotentialConnections(pLoopCity, DOMAIN_SEA);
@@ -1049,13 +1050,13 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 								if (cityScore > 0)
 								{
 									weightedCityList.push_back(pLoopCity, cityScore);
-								}							
+								}
 							}
 						}
 					}
 
 					// Start checking more cities for wide empires, starting at two cities with 5 non-puppets, for wonders 3.
-					int cityDivisor = bIsWorldWonder? 3 : 5;
+					int cityDivisor = bIsWorldWonder ? 3 : 5;
 					int numCitiesChecked = min(weightedCityList.size(), (1 + (nonPuppetCities / cityDivisor)));
 					bool bValidCity = false;
 					// Sort for higher scored cities on top.
@@ -1072,7 +1073,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 							}
 							break;
 						}
-					}				
+					}
 
 					if (!bValidCity)
 					{
@@ -1082,21 +1083,28 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			}
 #endif
 
-			if(iTempWeight > 0)
+			if (iTempWeight > 0)
 				m_Buildables.push_back(buildable, iTempWeight);
 		}
 	}
 
 	// If the City is a puppet, it avoids training Units and projects
-	if(!GetCity()->IsPuppet())
+	if (!GetCity()->IsPuppet())
 	{
 		// Loop through adding the available units
 		for (iUnitLoop = 0; !bSkipUnits && iUnitLoop < GC.GetGameUnits()->GetNumUnits(); iUnitLoop++)
 		{
+			if (bOverSupply)
+			{
+				CvUnitEntry *pkSupplyEntry = GC.getUnitInfo((UnitTypes)iUnitLoop);
+				if (!pkSupplyEntry || !pkSupplyEntry->IsTrade())
+					continue;
+			}
+
 			// Make sure this unit can be built now
-			if(iUnitLoop != eIgnoreUnit &&
-			        //GC.GetGameBuildings()->GetEntry(iUnitLoop)->GetAdvisorType() != eIgnoreAdvisor &&
-			        m_pCity->canTrain((UnitTypes)iUnitLoop))
+			if (iUnitLoop != eIgnoreUnit &&
+				// GC.GetGameBuildings()->GetEntry(iUnitLoop)->GetAdvisorType() != eIgnoreAdvisor &&
+				m_pCity->canTrain((UnitTypes)iUnitLoop))
 			{
 				buildable.m_eBuildableType = CITY_BUILDABLE_UNIT;
 				buildable.m_iIndex = iUnitLoop;
@@ -1104,10 +1112,10 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 
 				iTempWeight = m_pUnitProductionAI->GetWeight((UnitTypes)iUnitLoop);
 
-				CvUnitEntry* pkUnitEntry = GC.getUnitInfo((UnitTypes)iUnitLoop);
-				if(pkUnitEntry && pkUnitEntry->GetDefaultUnitAIType() == UNITAI_SETTLE)
+				CvUnitEntry *pkUnitEntry = GC.getUnitInfo((UnitTypes)iUnitLoop);
+				if (pkUnitEntry && pkUnitEntry->GetDefaultUnitAIType() == UNITAI_SETTLE)
 				{
-					if(bEnoughSettlers)
+					if (bEnoughSettlers)
 					{
 						iTempWeight = 0;
 					}
@@ -1115,7 +1123,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 					{
 						int iBestArea, iSecondBestArea;
 						int iNumGoodAreas = kPlayer.GetBestSettleAreas(kPlayer.GetEconomicAI()->GetMinimumSettleFertility(), iBestArea, iSecondBestArea);
-						if(iNumGoodAreas == 0)
+						if (iNumGoodAreas == 0)
 						{
 							iTempWeight = 0;
 						}
@@ -1125,10 +1133,10 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 				// sanity check for building ships on small inland seas (not lakes)
 				if (pkUnitEntry)
 				{
-					DomainTypes eDomain = (DomainTypes) pkUnitEntry->GetDomainType();
+					DomainTypes eDomain = (DomainTypes)pkUnitEntry->GetDomainType();
 					if (eDomain == DOMAIN_SEA && pkUnitEntry->GetDefaultUnitAIType() != UNITAI_WORKER_SEA) // if needed allow workboats...
 					{
-						CvArea* pBiggestNearbyBodyOfWater = m_pCity->waterArea();
+						CvArea *pBiggestNearbyBodyOfWater = m_pCity->waterArea();
 						if (pBiggestNearbyBodyOfWater)
 						{
 							int iWaterTiles = pBiggestNearbyBodyOfWater->getNumTiles();
@@ -1156,16 +1164,15 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 				}
 #endif
 
-
-				if(iTempWeight > 0)
+				if (iTempWeight > 0)
 					m_Buildables.push_back(buildable, iTempWeight);
 			}
 		}
 
 		// Loop through adding the available projects
-		for(iProjectLoop = 0; iProjectLoop < GC.GetGameProjects()->GetNumProjects(); iProjectLoop++)
+		for (iProjectLoop = 0; iProjectLoop < GC.GetGameProjects()->GetNumProjects(); iProjectLoop++)
 		{
-			if(m_pCity->canCreate((ProjectTypes)iProjectLoop))
+			if (m_pCity->canCreate((ProjectTypes)iProjectLoop))
 			{
 				buildable.m_eBuildableType = CITY_BUILDABLE_PROJECT;
 				buildable.m_iIndex = iProjectLoop;
@@ -1178,11 +1185,11 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	// Normally, a puppeted city cannot run processes, but as Venice they are allowed to.
 	bool bIsVenice = kPlayer.GetPlayerTraits()->IsNoAnnexing();
 	if (!GetCity()->IsPuppet() || bIsVenice)
-	{	
+	{
 		// Loop through adding available processes
 		if (!GET_PLAYER(m_pCity->getOwner()).isMinorCiv())
 		{
-			//I cannot use the yield rate since it adds in set process yield, which is what I am trying to set...
+			// I cannot use the yield rate since it adds in set process yield, which is what I am trying to set...
 			int iBaseYield = GetCity()->getBaseYieldRate(YIELD_PRODUCTION) * 100;
 			iBaseYield += (GetCity()->GetYieldPerPopTimes100(YIELD_PRODUCTION) * GetCity()->getPopulation());
 			int iModifiedYield = iBaseYield * GetCity()->getBaseYieldRateModifier(YIELD_PRODUCTION);
@@ -1212,13 +1219,13 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 
 	LogPossibleBuilds();
 
-	if(m_Buildables.GetTotalWeight() > 0)
+	if (m_Buildables.GetTotalWeight() > 0)
 	{
 		// Choose from the best options (currently 2)
 		int iNumChoices = GC.getGame().getHandicapInfo().GetCityProductionNumOptions();
 		selection = m_Buildables.ChooseFromTopChoices(iNumChoices, &fcn, "Choosing city build from Top Choices");
 		int iRushIfMoreThanXTurns = GC.getAI_ATTEMPT_RUSH_OVER_X_TURNS_TO_BUILD();
-		if(GET_PLAYER(m_pCity->getOwner()).isMinorCiv())
+		if (GET_PLAYER(m_pCity->getOwner()).isMinorCiv())
 		{
 			iRushIfMoreThanXTurns *= GC.getMINOR_CIV_PRODUCTION_PERCENT();
 			iRushIfMoreThanXTurns /= 100;
@@ -1227,16 +1234,16 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 		bool bRush = selection.m_iTurnsToConstruct > iRushIfMoreThanXTurns;
 		LogCityProduction(selection, bRush);
 
-		switch(selection.m_eBuildableType)
+		switch (selection.m_eBuildableType)
 		{
 		case CITY_BUILDABLE_UNIT:
 		case CITY_BUILDABLE_UNIT_FOR_ARMY:
 		{
-			UnitTypes eUnitType = (UnitTypes) selection.m_iIndex;
-			CvUnitEntry* pkUnitInfo = GC.getUnitInfo(eUnitType);
-			if(pkUnitInfo)
+			UnitTypes eUnitType = (UnitTypes)selection.m_iIndex;
+			CvUnitEntry *pkUnitInfo = GC.getUnitInfo(eUnitType);
+			if (pkUnitInfo)
 			{
-				UnitAITypes eUnitAI = (UnitAITypes) pkUnitInfo->GetDefaultUnitAIType();
+				UnitAITypes eUnitAI = (UnitAITypes)pkUnitInfo->GetDefaultUnitAIType();
 				GetCity()->pushOrder(ORDER_TRAIN, eUnitType, eUnitAI, false, true, false, bRush);
 			}
 		}
@@ -1244,14 +1251,14 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 
 		case CITY_BUILDABLE_BUILDING:
 		{
-			BuildingTypes eBuildingType = (BuildingTypes) selection.m_iIndex;
+			BuildingTypes eBuildingType = (BuildingTypes)selection.m_iIndex;
 			GetCity()->pushOrder(ORDER_CONSTRUCT, eBuildingType, -1, false, true, false, bRush);
 		}
 		break;
 
 		case CITY_BUILDABLE_PROJECT:
 		{
-			ProjectTypes eProjectType = (ProjectTypes) selection.m_iIndex;
+			ProjectTypes eProjectType = (ProjectTypes)selection.m_iIndex;
 			GetCity()->pushOrder(ORDER_CREATE, eProjectType, -1, false, true, false, bRush);
 		}
 		break;
@@ -1261,6 +1268,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 			ProcessTypes eProcessType = (ProcessTypes)selection.m_iIndex;
 			GetCity()->pushOrder(ORDER_MAINTAIN, eProcessType, -1, false, true, false, false); // ignoring rush because we can't rush a process
 		}
+		break;
 
 		case CITY_BUILDABLE_UNIT_FOR_OPERATION:
 		{
@@ -1269,7 +1277,6 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 		}
 		break;
 		}
-
 	}
 
 	return;
