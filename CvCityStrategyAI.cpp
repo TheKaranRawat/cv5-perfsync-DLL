@@ -772,7 +772,10 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	bool bEnoughSettlers = kPlayer.GetEconomicAI()->IsUsingStrategy(eStrategyEnoughSettlers);
 
 	// Check units for operations first
-	eUnitForOperation = m_pCity->GetUnitForOperation();
+	// City-states never choose units to train
+	const bool bSkipUnits = kPlayer.isMinorCiv();
+
+	eUnitForOperation = bSkipUnits ? NO_UNIT : m_pCity->GetUnitForOperation();
 	if(eUnitForOperation != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_OPERATION;
@@ -823,7 +826,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	}
 
 	// Next units for sneak attack armies
-	eUnitForArmy = kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
+	eUnitForArmy = bSkipUnits ? NO_UNIT : kPlayer.GetMilitaryAI()->GetUnitForArmy(GetCity());
 	if(eUnitForArmy != NO_UNIT)
 	{
 		buildable.m_eBuildableType = CITY_BUILDABLE_UNIT_FOR_ARMY;
@@ -1088,7 +1091,7 @@ void CvCityStrategyAI::ChooseProduction(bool bUseAsyncRandom, BuildingTypes eIgn
 	if(!GetCity()->IsPuppet())
 	{
 		// Loop through adding the available units
-		for(iUnitLoop = 0; iUnitLoop < GC.GetGameUnits()->GetNumUnits(); iUnitLoop++)
+		for (iUnitLoop = 0; !bSkipUnits && iUnitLoop < GC.GetGameUnits()->GetNumUnits(); iUnitLoop++)
 		{
 			// Make sure this unit can be built now
 			if(iUnitLoop != eIgnoreUnit &&
