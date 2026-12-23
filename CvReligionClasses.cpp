@@ -5828,6 +5828,9 @@ ReligionTypes CvReligionAI::GetReligionToSpread() const
 /// Spend faith if already have an enhanced religion
 void CvReligionAI::DoFaithPurchases()
 {
+	if (m_pPlayer->GetFaith() <= 0)
+		return;
+		
 	ReligionTypes eReligion = GetReligionToSpread();
 
 	CvGameReligions* pReligions = GC.getGame().GetGameReligions();
