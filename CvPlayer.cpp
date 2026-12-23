@@ -5364,7 +5364,7 @@ void CvPlayer::updateYield()
 	for (int iI = 0; iI < iNumPlots; iI++)
 	{
 		CvPlot* pkPlot = kMap.plotByIndexUnchecked(iI);
-		if (pkPlot->getOwner() == ePlayer)
+		if (pkPlot != NULL && pkPlot->getOwner() == ePlayer)
 			pkPlot->updateYield();
 	}
 }
@@ -7097,11 +7097,20 @@ void CvPlayer::receiveGoody(CvPlot* pPlot, GoodyTypes eGoody, CvUnit* pUnit)
 			for(int iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
 			{
 				pResourcePlot = GC.getMap().plotByIndexUnchecked(iPlotLoop);
+				if(pResourcePlot == NULL)
+				{
+					continue;
+				}
 				eResource = pResourcePlot->getResourceType();
 
 				if(eResource != NO_RESOURCE)
 				{
-					CvResourceInfo& pResource = *GC.getResourceInfo(eResource);
+					CvResourceInfo* pResourceInfo = GC.getResourceInfo(eResource);
+					if(pResourceInfo == NULL)
+					{
+						continue;
+					}
+					CvResourceInfo& pResource = *pResourceInfo;
 					eResourceClassBonus = (ResourceClassTypes) GC.getInfoTypeForString("RESOURCECLASS_BONUS");
 
 					// No "Bonus" Resources (that only give Yield), because those are lame to get from a Hut

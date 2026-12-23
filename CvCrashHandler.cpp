@@ -515,6 +515,93 @@ static void RotateDumps()
 	MoveFileExA(p1, p2, MOVEFILE_REPLACE_EXISTING);
 }
 
+// ---- Extra dump memory: the game EXE's linked-list pool -----------------------------------
+// The pool object is a global at EXE+0x837470: +0x08 = pointer to the entries,
+// +0x0C = a count, +0x10 = capacity (1024 seen). Each entry is 0x4B0 (1200) bytes.
+// These offsets only fit one EXE build, so the PE timestamp is checked first.
+#define POOL_EXE_TIMESTAMP 1794343805
+#define POOL_OBJECT_RVA 0x837470
+#define POOL_ENTRY_SIZE 0x4B0
+#define POOL_MAX_ENTRIES 4096
+
+struct ExtraMemory
+{
+	ULONG_PTR base[2];
+	ULONG size[2];
+	int count;
+	int next;
+};
+
+// How many bytes starting at p (up to want) can be read
+static ULONG ReadableBytes(const BYTE *p, ULONG want)
+{
+	ULONG done = 0;
+	while (done < want)
+	{
+		MEMORY_BASIC_INFORMATION mbi;
+		if (!VirtualQuery(p + done, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+			(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+			break;
+		done = (ULONG)((const BYTE *)mbi.BaseAddress + mbi.RegionSize - p);
+	}
+	return done < want ? done : want;
+}
+
+static void AddRange(ExtraMemory &x, const BYTE *p, ULONG want)
+{
+	ULONG n = ReadableBytes(p, want);
+	if (n == 0)
+		return;
+	x.base[x.count] = (ULONG_PTR)p;
+	x.size[x.count] = n;
+	x.count++;
+}
+
+static void FindExePool(ExtraMemory &x, FILE *log)
+{
+	const BYTE *exe = (const BYTE *)GetModuleHandleA(NULL);
+	const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)exe;
+	const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(exe + dos->e_lfanew);
+	if (nt->FileHeader.TimeDateStamp != POOL_EXE_TIMESTAMP)
+	{
+		fprintf(log, "\\nEXE pool not saved: different EXE build.\\n");
+		return;
+	}
+
+	const BYTE *object = exe + POOL_OBJECT_RVA;
+	if (ReadableBytes(object, 0x40) != 0x40)
+		return;
+	AddRange(x, object, 0x40);
+
+	const BYTE *entries = *(const BYTE *const *)(object + 0x08);
+	DWORD capacity = *(const DWORD *)(object + 0x10);
+	if (entries == NULL || capacity == 0 || capacity > POOL_MAX_ENTRIES)
+	{
+		fprintf(log, "\\nEXE pool not saved: unexpected pointer or capacity.\\n");
+		return;
+	}
+	AddRange(x, entries, capacity * POOL_ENTRY_SIZE);
+	fprintf(log, "\\nEXE pool: entries at 0x%p, capacity %lu, adding %lu bytes to the dump.\\n",
+			entries, capacity, x.count == 2 ? x.size[1] : 0);
+}
+
+static BOOL CALLBACK DumpCallback(PVOID param, const PMINIDUMP_CALLBACK_INPUT in, PMINIDUMP_CALLBACK_OUTPUT out)
+{
+	if (in->CallbackType == CancelCallback)
+		return FALSE;
+	if (in->CallbackType == MemoryCallback)
+	{
+		ExtraMemory *x = (ExtraMemory *)param;
+		if (x->next >= x->count)
+			return FALSE;
+		// dbghelp expects 32-bit addresses sign-extended to 64 bits
+		out->MemoryBase = (ULONG64)(LONG64)(LONG_PTR)x->base[x->next];
+		out->MemorySize = x->size[x->next];
+		x->next++;
+	}
+	return TRUE;
+}
+
 static void WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, const char *stamp, FILE *log)
 {
 	RotateDumps();
@@ -534,7 +621,16 @@ static void WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, const char *
 	mei.ClientPointers = FALSE;
 
 	MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithDataSegs);
-	BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), h, type, &mei, NULL, NULL);
+
+	ExtraMemory extra;
+	memset(&extra, 0, sizeof(extra));
+	FindExePool(extra, log);
+
+	MINIDUMP_CALLBACK_INFORMATION callback;
+	callback.CallbackRoutine = DumpCallback;
+	callback.CallbackParam = &extra;
+
+	BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), h, type, &mei, NULL, &callback);
 	CloseHandle(h);
 
 	if (ok)

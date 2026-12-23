@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -1001,19 +1001,7 @@ void CvDangerPlots::Read(FDataStream& kStream)
 		kStream >> m_DangerPlots[i];
 	}
 
-	const int iMapPlots = GC.getMap().numPlots();
-	if (m_bArrayAllocated && iGridSize != iMapPlots)
-	{
-		m_DangerPlots.assign(iMapPlots > 0 ? iMapPlots : 0, 0);
-		m_bArrayAllocated = (iMapPlots > 0);
-	}
-	else if (iGridSize == 0)
-	{
-		m_bArrayAllocated = false;
-	}
-
-	// m_bDirty is not serialized; mark allocated arrays dirty so all MP peers rebuild identically after load
-	m_bDirty = m_bArrayAllocated;
+	m_bDirty = false;
 }
 
 /// writes out danger plots info

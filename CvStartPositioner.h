@@ -37,9 +37,13 @@ public:
 		m_iAreaID = source.m_iAreaID;
 	}
 
-	bool operator<(const CvContinent& continent)
+	bool operator<(const CvContinent& continent) const
 	{
-		return (m_uiFertilityNextRegion > continent.m_uiFertilityNextRegion);
+		if(m_uiFertilityNextRegion != continent.m_uiFertilityNextRegion)
+		{
+			return (m_uiFertilityNextRegion > continent.m_uiFertilityNextRegion);
+		}
+		return (m_iAreaID < continent.m_iAreaID);
 	}
 
 	void AddRegion()
@@ -112,10 +116,25 @@ public:
 		m_iNumCivsPlaced = source.m_iNumCivsPlaced;
 	}
 
-	bool operator<(const CvStartRegion& continent)
+	bool operator<(const CvStartRegion& continent) const
 	{
-		return (m_uiFertility / (m_iNumCivsPlaced + 1) >
-		        continent.m_uiFertility / (continent.m_iNumCivsPlaced + 1));
+		const int iDenomA = (m_iNumCivsPlaced >= 0) ? (m_iNumCivsPlaced + 1) : 1;
+		const int iDenomB = (continent.m_iNumCivsPlaced >= 0) ? (continent.m_iNumCivsPlaced + 1) : 1;
+		const int iScoreA = m_uiFertility / iDenomA;
+		const int iScoreB = continent.m_uiFertility / iDenomB;
+		if(iScoreA != iScoreB)
+		{
+			return (iScoreA > iScoreB);
+		}
+		if(m_iAreaID != continent.m_iAreaID)
+		{
+			return (m_iAreaID < continent.m_iAreaID);
+		}
+		if(m_Boundaries.m_iSouthEdge != continent.m_Boundaries.m_iSouthEdge)
+		{
+			return (m_Boundaries.m_iSouthEdge < continent.m_Boundaries.m_iSouthEdge);
+		}
+		return (m_Boundaries.m_iWestEdge < continent.m_Boundaries.m_iWestEdge);
 	}
 
 	bool Contains(int iX, int iY)
@@ -161,9 +180,13 @@ public:
 		m_iRank = startRankObj.m_iRank;
 	}
 
-	bool operator<(const CvPlayerStartRank& startRankObj)
+	bool operator<(const CvPlayerStartRank& startRankObj) const
 	{
-		return (m_iRank < startRankObj.m_iRank);
+		if(m_iRank != startRankObj.m_iRank)
+		{
+			return (m_iRank < startRankObj.m_iRank);
+		}
+		return (m_iPlayerID < startRankObj.m_iPlayerID);
 	}
 
 	int m_iPlayerID;

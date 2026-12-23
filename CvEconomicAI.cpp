@@ -380,6 +380,11 @@ void CvEconomicAI::Read(FDataStream& kStream)
 	kStream >> iEntriesToRead;
 
 #define MAX_PLOT_ARRAY_SIZE	((152+1)*(96+1))
+	if(iEntriesToRead < 0)
+	{
+		CvAssertMsg(false, "CvEconomicAI::Read negative exploration plot count");
+		iEntriesToRead = 0;
+	}
 	int iMaxEntriesToRead = MIN(MAX_PLOT_ARRAY_SIZE, iEntriesToRead);
 
 	m_aiExplorationPlots.resize(iMaxEntriesToRead);
@@ -401,6 +406,11 @@ void CvEconomicAI::Read(FDataStream& kStream)
 
 	// goody hut plots
 	kStream >> iEntriesToRead;
+	if(iEntriesToRead < 0)
+	{
+		CvAssertMsg(false, "CvEconomicAI::Read negative goody hut plot count");
+		iEntriesToRead = 0;
+	}
 	iMaxEntriesToRead = MIN(MAX_PLOT_ARRAY_SIZE, iEntriesToRead);
 	m_aiGoodyHutPlots.resize(iMaxEntriesToRead);
 	m_aiGoodyHutUnitAssignments.resize(iMaxEntriesToRead);

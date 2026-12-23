@@ -421,8 +421,8 @@ void CvDllNetMessageHandler::ResponseMoveSpy(PlayerTypes ePlayer, int iSpyIndex,
 		}
 		else
 		{
-			CvAssertMsg(iTargetPlayer != -1, "iTargetPlayer is -1");
-			if(iTargetPlayer != -1)
+			CvAssertMsg(iTargetPlayer >= 0 && iTargetPlayer < MAX_PLAYERS, "iTargetPlayer is out of bounds");
+			if(iTargetPlayer >= 0 && iTargetPlayer < MAX_PLAYERS)
 			{
 				PlayerTypes eTargetPlayer = (PlayerTypes)iTargetPlayer;
 				CvCity* pCity = GET_PLAYER(eTargetPlayer).getCity(iTargetCity);
@@ -604,8 +604,15 @@ void CvDllNetMessageHandler::ResponseChangeIdeology(PlayerTypes ePlayer)
 //------------------------------------------------------------------------------
 void CvDllNetMessageHandler::ResponseGiftUnit(PlayerTypes ePlayer, PlayerTypes eMinor, int iUnitID)
 {
+	if(ePlayer < 0 || ePlayer >= MAX_PLAYERS || eMinor < 0 || eMinor >= MAX_PLAYERS)
+	{
+		return;
+	}
 	CvUnit* pkUnit = GET_PLAYER(ePlayer).getUnit(iUnitID);
-	GET_PLAYER(eMinor).DoDistanceGift(ePlayer, pkUnit);
+	if(pkUnit != NULL)
+	{
+		GET_PLAYER(eMinor).DoDistanceGift(ePlayer, pkUnit);
+	}
 }
 //------------------------------------------------------------------------------
 void CvDllNetMessageHandler::ResponseLaunchSpaceship(PlayerTypes ePlayer, VictoryTypes eVictory)

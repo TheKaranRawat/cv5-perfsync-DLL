@@ -933,6 +933,11 @@ CvUnit* CvMilitaryAI::BuyEmergencyUnit(UnitAITypes eUnitType, CvCity* pCity)
 					if (iResult != FFreeList::INVALID_INDEX)
 					{
 						CvUnit* pUnit = m_pPlayer->getUnit(iResult);
+						if (pUnit == NULL)
+						{
+							CvAssertMsg(false, "BuyEmergencyUnit: CreateUnit returned invalid unit handle");
+							return NULL;
+						}
 						m_pPlayer->GetTreasury()->LogExpenditure((CvString)pUnit->getUnitInfo().GetText(), iGoldCost, 7);
 						m_pPlayer->GetTreasury()->ChangeGold(-iGoldCost);
 
@@ -976,8 +981,13 @@ CvUnit* CvMilitaryAI::BuyEmergencyUnit(UnitAITypes eUnitType, CvCity* pCity)
 					return NULL; // new: bail out before charging faith
 				}
 
-				m_pPlayer->ChangeFaith(-iFaithCost); // moved down from the top of the block
 				CvUnit *pUnit = m_pPlayer->getUnit(iResult);
+				if (pUnit == NULL)
+				{
+					CvAssertMsg(false, "BuyEmergencyUnit: CreateUnit returned invalid faith unit handle");
+					return NULL;
+				}
+				m_pPlayer->ChangeFaith(-iFaithCost); // moved down from the top of the block
 #if defined(MOD_BUGFIX_MOVE_AFTER_PURCHASE)
 				if (!pUnit->getUnitInfo().CanMoveAfterPurchase())
 				{

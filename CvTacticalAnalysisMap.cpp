@@ -209,8 +209,16 @@ void CvTacticalAnalysisMap::Init(int iNumPlots)
 	{
 		SAFE_DELETE_ARRAY(m_pPlots);
 	}
+	m_iNumPlots = 0;
+	if(iNumPlots <= 0)
+	{
+		return;
+	}
 	m_pPlots = FNEW(CvTacticalAnalysisCell[iNumPlots], c_eCiv5GameplayDLL, 0);
-	m_iNumPlots = iNumPlots;
+	if(m_pPlots)
+	{
+		m_iNumPlots = iNumPlots;
+	}
 
 	m_iDominancePercentage = GC.getAI_TACTICAL_MAP_DOMINANCE_PERCENTAGE();
 }
@@ -241,10 +249,19 @@ void CvTacticalAnalysisMap::RefreshDataForNextPlayer(CvPlayer* pPlayer)
 
 				CvMap& kMap = GC.getMap();
 				const int iNumPlots = kMap.numPlots();
+				if(iNumPlots > m_iNumPlots)
+				{
+					CvAssertMsg(false, "CvTacticalAnalysisMap plot count grew past allocation; resizing");
+					Init(iNumPlots);
+					if(!m_pPlots || m_iNumPlots < iNumPlots)
+					{
+						return;
+					}
+				}
 				for(int iI = 0; iI < iNumPlots; iI++)
 				{
 					CvAssertMsg((iI < m_iNumPlots), "Plot to be accessed exceeds allocation!");
-					if (iI + 4 < iNumPlots)
+					if (iI + 4 < iNumPlots && iI + 4 < m_iNumPlots)
 					{
 						__builtin_prefetch(kMap.plotByIndexUnchecked(iI + 4), 0, 1);
 						__builtin_prefetch(&m_pPlots[iI + 4], 1, 1);
