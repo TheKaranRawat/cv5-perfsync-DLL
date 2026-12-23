@@ -23500,6 +23500,9 @@ void CvDiplomacyAI::DoDenouncePlayer(PlayerTypes ePlayer)
 
 	SetDenouncedPlayerCounter(ePlayer, 0);
 
+	// Denouncing also embargoes: end existing trade routes between the two (new ones are blocked in CvPlayer::IsAllowedToTradeWith)
+	GC.getGame().GetGameTrade()->ClearTradePlayerToPlayer(eMyPlayer, ePlayer);
+
 	// close both embassies
 	GET_TEAM(eMyTeam).CloseEmbassyAtTeam(eTheirTeam);
 	GET_TEAM(eTheirTeam).CloseEmbassyAtTeam(eMyTeam);

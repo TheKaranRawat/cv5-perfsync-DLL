@@ -28396,6 +28396,15 @@ bool CvPlayer::IsAllowedToTradeWith(PlayerTypes eOtherPlayer)
 		return false;
 	}
 
+	// Denouncing a civ embargoes it (either direction) until the denunciation expires
+	if (eOtherPlayer != m_eID && m_eID < MAX_MAJOR_CIVS && eOtherPlayer >= 0 && eOtherPlayer < MAX_MAJOR_CIVS)
+	{
+		if (GetDiplomacyAI()->IsDenouncedPlayer(eOtherPlayer) || GET_PLAYER(eOtherPlayer).GetDiplomacyAI()->IsDenouncedPlayer(m_eID))
+		{
+			return false;
+		}
+	}
+
 	if (GC.getGame().GetGameLeagues()->IsTradeEmbargoed(GetID(), eOtherPlayer) && eOtherPlayer != m_eID)
 	{
 		return false;
