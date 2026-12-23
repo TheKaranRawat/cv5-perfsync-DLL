@@ -17,9 +17,12 @@
 #pragma warning(disable : 4996) // fopen/ctime/strcpy deprecation warnings
 
 // ---- Settings ---------------------------------------------------------------------------
-// 1 = also write a CrashDump_<timestamp>.dmp next to the log (tens of MB each, but lets you open
-//     the crash in Visual Studio and inspect variables). 0 = text log only.
+// 1 = also write Crash.dmp next to the log (tens of MB, but lets you open the crash in Visual
+//     Studio and inspect variables). Only one is kept: each new report overwrites it.
+//     0 = text log only.
 #define CRASH_WRITE_MINIDUMP 1
+// 1 = pack Crash.dmp and CrashLog.txt into Crash.zip (uses tar.exe, built into Windows 10 1803+)
+#define CRASH_ZIP_REPORT 1
 
 // Where players should send the screenshot of the crash popup.
 // Put your Discord invite link in CRASH_SUPPORT_LINK (leave it "" to show only the name).
@@ -504,15 +507,17 @@ static void WriteStackTrace(FILE *f, EXCEPTION_POINTERS *ep, DWORD crashedTid)
 	WriteDllCallersFromStack(f, proc, ep);
 }
 
-static void RotateDumps()
+// Removes the previous zip (so it can never be mistaken for this crash's) and the numbered
+// dumps left behind by older builds.
+static void DeleteOldDumps()
 {
-	char p1[MAX_PATH], p2[MAX_PATH], p3[MAX_PATH];
-	BuildPath(p1, sizeof(p1), "Crash1.dmp");
-	BuildPath(p2, sizeof(p2), "Crash2.dmp");
-	BuildPath(p3, sizeof(p3), "Crash3.dmp");
-
-	MoveFileExA(p2, p3, MOVEFILE_REPLACE_EXISTING);
-	MoveFileExA(p1, p2, MOVEFILE_REPLACE_EXISTING);
+	const char *names[] = {"Crash.zip", "Crash1.dmp", "Crash2.dmp", "Crash3.dmp"};
+	for (int i = 0; i < 4; i++)
+	{
+		char path[MAX_PATH];
+		BuildPath(path, sizeof(path), names[i]);
+		DeleteFileA(path);
+	}
 }
 
 // ---- Extra dump memory: the game EXE's linked-list pool -----------------------------------
@@ -602,17 +607,16 @@ static BOOL CALLBACK DumpCallback(PVOID param, const PMINIDUMP_CALLBACK_INPUT in
 	return TRUE;
 }
 
-static void WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, const char *stamp, FILE *log)
+static bool WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, FILE *log)
 {
-	RotateDumps();
 	char path[MAX_PATH];
-	BuildPath(path, sizeof(path), "Crash1.dmp");
+	BuildPath(path, sizeof(path), "Crash.dmp");
 
 	HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (h == INVALID_HANDLE_VALUE)
 	{
 		fprintf(log, "\nMinidump: could not create %s\n", path);
-		return;
+		return false;
 	}
 
 	MINIDUMP_EXCEPTION_INFORMATION mei;
@@ -636,7 +640,69 @@ static void WriteMiniDump(EXCEPTION_POINTERS *ep, DWORD crashedTid, const char *
 	if (ok)
 		fprintf(log, "\nMinidump written: %s\n  (open it in Visual Studio -> Debug with Native Only; keep the matching .pdb and source)\n", path);
 	else
+	{
 		fprintf(log, "\nMinidump FAILED (error %lu): %s\n", GetLastError(), path);
+		DeleteFileA(path); // don't leave a broken dump behind
+	}
+	return ok != FALSE;
+}
+
+// ---- Zip ----------------------------------------------------------------------------------
+// Runs tar.exe hidden and waits for it. "-a" picks the zip format from the .zip extension.
+static bool RunTar(const char *tarPath)
+{
+	char cmd[MAX_PATH * 2];
+	_snprintf(cmd, sizeof(cmd), "\"%s\" -a -c -f Crash.zip Crash.dmp CrashLog.txt", tarPath);
+	cmd[sizeof(cmd) - 1] = 0;
+
+	STARTUPINFOA si;
+	memset(&si, 0, sizeof(si));
+	si.cb = sizeof(si);
+	PROCESS_INFORMATION pi;
+	memset(&pi, 0, sizeof(pi));
+
+	if (!CreateProcessA(tarPath, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL,
+						s_outDir[0] ? s_outDir : NULL, &si, &pi))
+		return false;
+
+	DWORD exitCode = 1;
+	if (WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0)
+		GetExitCodeProcess(pi.hProcess, &exitCode);
+	else
+		TerminateProcess(pi.hProcess, 1);
+
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return exitCode == 0;
+}
+
+static bool ZipReport(const char *zipPath)
+{
+	char tar[MAX_PATH + 32];
+	bool ok = false;
+
+	// Civ5 is 32-bit, so on 64-bit Windows this is really SysWOW64
+	UINT n = GetSystemDirectoryA(tar, MAX_PATH);
+	if (n > 0 && n < MAX_PATH)
+	{
+		strcat(tar, "\\tar.exe");
+		ok = RunTar(tar);
+	}
+
+	// fallback: the 64-bit System32, as seen from a 32-bit process
+	if (!ok)
+	{
+		n = GetWindowsDirectoryA(tar, MAX_PATH);
+		if (n > 0 && n < MAX_PATH)
+		{
+			strcat(tar, "\\Sysnative\\tar.exe");
+			ok = RunTar(tar);
+		}
+	}
+
+	if (!ok)
+		DeleteFileA(zipPath); // don't leave a half-written zip
+	return ok;
 }
 
 // ===========================================================================
@@ -712,7 +778,7 @@ static void LastCrumbText(char *out, size_t n)
 	}
 }
 
-static void BuildPopupMessage(char *msg, size_t n, const EXCEPTION_RECORD *er, bool firstChance, const char *logPath)
+static void BuildPopupMessage(char *msg, size_t n, const EXCEPTION_RECORD *er, bool firstChance, const char *logPath, const char *zipPath)
 {
 	msg[0] = 0;
 	Appendf(msg, n, "%s\n\n", firstChance ? "Error caught in the game DLL (the game may keep running)" : "Civ5 crashed");
@@ -764,7 +830,11 @@ static void BuildPopupMessage(char *msg, size_t n, const EXCEPTION_RECORD *er, b
 	Appendf(msg, n, "\nPLEASE take a screenshot of this window and share it on %s", CRASH_SUPPORT_NAME);
 	if (CRASH_SUPPORT_LINK[0])
 		Appendf(msg, n, " (%s)", CRASH_SUPPORT_LINK);
-	Appendf(msg, n, ", with a note of what you were doing.\n\nFull report: %s", logPath);
+	Appendf(msg, n, ", with a note of what you were doing.\n\n");
+	if (zipPath)
+		Appendf(msg, n, "Please attach this file too: %s", zipPath);
+	else
+		Appendf(msg, n, "Full report: %s", logPath);
 }
 
 struct CrashJob
@@ -792,8 +862,6 @@ static DWORD WINAPI CrashReportThread(LPVOID param)
 	s_sum.availVirtualMB = -1;
 
 	time_t now = time(NULL);
-	char stamp[32];
-	strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", localtime(&now));
 
 	fprintf(f, "\n==========================================================================\n");
 	fprintf(f, "CIV5 CRASH  %s", ctime(&now));
@@ -853,17 +921,36 @@ static DWORD WINAPI CrashReportThread(LPVOID param)
 	fprintf(f, "\n--- Possible sources of this crash ---\n%s\n", sources);
 
 	WriteModuleList(f);
+	DeleteOldDumps();
+	bool dumped = false;
 	if (CRASH_WRITE_MINIDUMP)
-		WriteMiniDump(ep, job->crashedTid, stamp, f);
+		dumped = WriteMiniDump(ep, job->crashedTid, f);
 	else
 		fprintf(f, "\nMinidump: disabled (set CRASH_WRITE_MINIDUMP to 1 in CvCrashHandler.cpp to enable)\n");
 
 	fprintf(f, "\n");
-	fclose(f);
+	fclose(f); // must be closed before zipping
+
+	char zipPath[MAX_PATH];
+	BuildPath(zipPath, sizeof(zipPath), "Crash.zip");
+	bool zipped = false;
+	if (CRASH_ZIP_REPORT && dumped)
+	{
+		zipped = ZipReport(zipPath);
+		FILE *z = fopen(logPath, "a");
+		if (z)
+		{
+			if (zipped)
+				fprintf(z, "Zip written: %s\n", zipPath);
+			else
+				fprintf(z, "Zip FAILED (tar.exe missing or returned an error). Crash.dmp is still there.\n");
+			fclose(z);
+		}
+	}
 
 	char msg[3072];
 	bool firstChance = (job->source && strstr(job->source, "vectored") != NULL);
-	BuildPopupMessage(msg, sizeof(msg), er, firstChance, logPath);
+	BuildPopupMessage(msg, sizeof(msg), er, firstChance, logPath, zipped ? zipPath : NULL);
 
 	// The Civ5 headers exclude the Windows UI declarations (no MessageBoxA / MB_* here),
 	// so load it at runtime. 0x10 = MB_ICONERROR, 0x40000 = MB_TOPMOST (MB_OK = 0).

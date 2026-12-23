@@ -1,0 +1,103 @@
+diff --git a/CvDllNetMessageHandler.cpp b/CvDllNetMessageHandler.cpp
+--- a/CvDllNetMessageHandler.cpp
++++ b/CvDllNetMessageHandler.cpp
+@@ -421,8 +421,8 @@
+ 		}
+ 		else
+ 		{
+-			CvAssertMsg(iTargetPlayer != -1, "iTargetPlayer is -1");
+-			if(iTargetPlayer != -1)
++			CvAssertMsg(iTargetPlayer >= 0 && iTargetPlayer < MAX_PLAYERS, "iTargetPlayer is out of bounds");
++			if(iTargetPlayer >= 0 && iTargetPlayer < MAX_PLAYERS)
+ 			{
+ 				PlayerTypes eTargetPlayer = (PlayerTypes)iTargetPlayer;
+ 				CvCity* pCity = GET_PLAYER(eTargetPlayer).getCity(iTargetCity);
+@@ -604,8 +604,15 @@
+ //------------------------------------------------------------------------------
+ void CvDllNetMessageHandler::ResponseGiftUnit(PlayerTypes ePlayer, PlayerTypes eMinor, int iUnitID)
+ {
++	if(ePlayer < 0 || ePlayer >= MAX_PLAYERS || eMinor < 0 || eMinor >= MAX_PLAYERS)
++	{
++		return;
++	}
+ 	CvUnit* pkUnit = GET_PLAYER(ePlayer).getUnit(iUnitID);
+-	GET_PLAYER(eMinor).DoDistanceGift(ePlayer, pkUnit);
++	if(pkUnit != NULL)
++	{
++		GET_PLAYER(eMinor).DoDistanceGift(ePlayer, pkUnit);
++	}
+ }
+ //------------------------------------------------------------------------------
+ void CvDllNetMessageHandler::ResponseLaunchSpaceship(PlayerTypes ePlayer, VictoryTypes eVictory)
+diff --git a/CvMilitaryAI.cpp b/CvMilitaryAI.cpp
+--- a/CvMilitaryAI.cpp
++++ b/CvMilitaryAI.cpp
+@@ -933,6 +933,11 @@
+ 					if (iResult != FFreeList::INVALID_INDEX)
+ 					{
+ 						CvUnit* pUnit = m_pPlayer->getUnit(iResult);
++						if (pUnit == NULL)
++						{
++							CvAssertMsg(false, "BuyEmergencyUnit: CreateUnit returned invalid unit handle");
++							return NULL;
++						}
+ 						m_pPlayer->GetTreasury()->LogExpenditure((CvString)pUnit->getUnitInfo().GetText(), iGoldCost, 7);
+ 						m_pPlayer->GetTreasury()->ChangeGold(-iGoldCost);
+ 
+@@ -976,8 +981,13 @@
+ 					return NULL; // new: bail out before charging faith
+ 				}
+ 
+-				m_pPlayer->ChangeFaith(-iFaithCost); // moved down from the top of the block
+ 				CvUnit *pUnit = m_pPlayer->getUnit(iResult);
++				if (pUnit == NULL)
++				{
++					CvAssertMsg(false, "BuyEmergencyUnit: CreateUnit returned invalid faith unit handle");
++					return NULL;
++				}
++				m_pPlayer->ChangeFaith(-iFaithCost); // moved down from the top of the block
+ #if defined(MOD_BUGFIX_MOVE_AFTER_PURCHASE)
+ 				if (!pUnit->getUnitInfo().CanMoveAfterPurchase())
+ 				{
+diff --git a/CvTacticalAnalysisMap.cpp b/CvTacticalAnalysisMap.cpp
+--- a/CvTacticalAnalysisMap.cpp
++++ b/CvTacticalAnalysisMap.cpp
+@@ -209,8 +209,16 @@
+ 	{
+ 		SAFE_DELETE_ARRAY(m_pPlots);
+ 	}
++	m_iNumPlots = 0;
++	if(iNumPlots <= 0)
++	{
++		return;
++	}
+ 	m_pPlots = FNEW(CvTacticalAnalysisCell[iNumPlots], c_eCiv5GameplayDLL, 0);
+-	m_iNumPlots = iNumPlots;
++	if(m_pPlots)
++	{
++		m_iNumPlots = iNumPlots;
++	}
+ 
+ 	m_iDominancePercentage = GC.getAI_TACTICAL_MAP_DOMINANCE_PERCENTAGE();
+ }
+@@ -241,10 +249,19 @@
+ 
+ 				CvMap& kMap = GC.getMap();
+ 				const int iNumPlots = kMap.numPlots();
++				if(iNumPlots > m_iNumPlots)
++				{
++					CvAssertMsg(false, "CvTacticalAnalysisMap plot count grew past allocation; resizing");
++					Init(iNumPlots);
++					if(!m_pPlots || m_iNumPlots < iNumPlots)
++					{
++						return;
++					}
++				}
+ 				for(int iI = 0; iI < iNumPlots; iI++)
+ 				{
+ 					CvAssertMsg((iI < m_iNumPlots), "Plot to be accessed exceeds allocation!");
+-					if (iI + 4 < iNumPlots)
++					if (iI + 4 < iNumPlots && iI + 4 < m_iNumPlots)
+ 					{
+ 						__builtin_prefetch(kMap.plotByIndexUnchecked(iI + 4), 0, 1);
+ 						__builtin_prefetch(&m_pPlots[iI + 4], 1, 1);

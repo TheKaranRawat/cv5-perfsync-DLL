@@ -1,0 +1,271 @@
+diff --git a/CvAStar.h b/CvAStar.h
+--- a/CvAStar.h
++++ b/CvAStar.h
+@@ -295,7 +295,11 @@
+ 	inline int xRange(int iX);
+ 	inline int yRange(int iY);
+ 	inline bool isValid(int iX, int iY);
+-	inline CvAStarNode* GetNode(int iX, int iY) { return &m_pNodePool[iX * m_iRows + iY]; }
++	inline CvAStarNode* GetNode(int iX, int iY)
++	{
++		CvAssertMsg(m_pNodePool != NULL && iX >= 0 && iX < m_iColumns && iY >= 0 && iY < m_iRows, "CvAStar::GetNode out of bounds");
++		return &m_pNodePool[iX * m_iRows + iY];
++	}
+ 
+ 	inline int udFunc(CvAStarFunc func, CvAStarNode* param1, CvAStarNode* param2, int data, const void* cb);
+ 
+diff --git a/CvAStar.cpp b/CvAStar.cpp
+--- a/CvAStar.cpp
++++ b/CvAStar.cpp
+@@ -131,6 +131,13 @@
+ 		FFREEALIGNED(m_pNodePool);
+ 		m_pNodePool = NULL;
+ 	}
++	m_pOpen = NULL;
++	m_pOpenTail = NULL;
++	m_pClosed = NULL;
++	m_pBest = NULL;
++	m_pStackHead = NULL;
++	m_iColumns = 0;
++	m_iRows = 0;
+ }
+ 
+ //	--------------------------------------------------------------------------------
+@@ -174,8 +181,24 @@
+ 	m_pBest = NULL;
+ 	m_pStackHead = NULL;
+ 
++	// Guard against invalid dimensions, size overflow, and failed allocation before placement-new
++	if (m_iColumns <= 0 || m_iRows <= 0 || static_cast<size_t>(m_iColumns) > (static_cast<size_t>(-1) / sizeof(CvAStarNode)) / static_cast<size_t>(m_iRows))
++	{
++		CvAssertMsg(false, "CvAStar::Initialize invalid grid dimensions");
++		m_iColumns = 0;
++		m_iRows = 0;
++		return;
++	}
++
+ 	// One contiguous block for all nodes (column-major, see GetNode) instead of one allocation per column
+-	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * m_iColumns * m_iRows, 64, c_eCiv5GameplayDLL, 0));
++	m_pNodePool = reinterpret_cast<CvAStarNode *>(FMALLOCALIGNED(sizeof(CvAStarNode) * static_cast<size_t>(m_iColumns) * static_cast<size_t>(m_iRows), 64, c_eCiv5GameplayDLL, 0));
++	if (m_pNodePool == NULL)
++	{
++		CvAssertMsg(false, "CvAStar::Initialize failed to allocate node pool");
++		m_iColumns = 0;
++		m_iRows = 0;
++		return;
++	}
+ 	for (iI = 0; iI < m_iColumns; iI++)
+ 	{
+ 		for (iJ = 0; iJ < m_iRows; iJ++)
+@@ -210,14 +233,17 @@
+ 	if (udInitializeFunc)
+ 		udInitializeFunc(m_pData, this);
+ 
+-	if (!isValid(iXstart, iYstart))
++	if (m_pNodePool == NULL || !isValid(iXstart, iYstart))
+ 	{
+ 		if (udUninitializeFunc)
+ 			udUninitializeFunc(m_pData, this);
+ 		return false;
+ 	}
+ 
+-	PREFETCH_FASTAR_NODE(GetNode(iXdest, iYdest));
++	if (isValid(iXdest, iYdest))
++	{
++		PREFETCH_FASTAR_NODE(GetNode(iXdest, iYdest));
++	}
+ 
+ 	if (!bReuse)
+ 	{
+@@ -408,9 +434,9 @@
+ 		x += ((y >= 0) ? (y >> 1) : ((y - 1) / 2));
+ 		x = xRange(x);
+ 
+-		PREFETCH_FASTAR_NODE(GetNode(x, y));
+ 		if (isValid(x, y))
+ 		{
++			PREFETCH_FASTAR_NODE(GetNode(x, y));
+ 			check = GetNode(x, y);
+ 
+ 			if (udFunc(udValid, node, check, 0, m_pData))
+@@ -426,10 +452,9 @@
+ 		for (int i = 0; i < iExtraChildren; i++)
+ 		{
+ 			udGetExtraChildFunc(node, i, x, y, this);
+-			PREFETCH_FASTAR_NODE(GetNode(x, y));
+-
+ 			if (isValid(x, y))
+ 			{
++				PREFETCH_FASTAR_NODE(GetNode(x, y));
+ 				check = GetNode(x, y);
+ 
+ 				if (udFunc(udValid, node, check, 0, m_pData))
+diff --git a/CvDangerPlots.cpp b/CvDangerPlots.cpp
+--- a/CvDangerPlots.cpp
++++ b/CvDangerPlots.cpp
+@@ -468,21 +468,53 @@
+ /// Add an amount of danger to a given tile
+ void CvDangerPlots::AddDanger(int iPlotX, int iPlotY, int iValue, bool bWithinOneMove)
+ {
+-	const int idx = iPlotX + iPlotY * GC.getMap().getGridWidth();
++	if (!m_bArrayAllocated)
++	{
++		return;
++	}
++	const int iGridWidth = GC.getMap().getGridWidth();
++	const int iGridHeight = GC.getMap().getGridHeight();
++	if (iPlotX < 0 || iPlotX >= iGridWidth || iPlotY < 0 || iPlotY >= iGridHeight)
++	{
++		return;
++	}
++	const int idx = iPlotX + iPlotY * iGridWidth;
++	if (idx < 0 || idx >= static_cast<int>(m_DangerPlots.size()))
++	{
++		return;
++	}
+ 	// Bit 0 is the "within one move" flag: OR it together, never add it, or two threats cancel each other out
+ 	const int iFlag = (m_DangerPlots[idx] & 0x1) | ((bWithinOneMove && iValue > 0) ? 0x1 : 0);
+-	if (iValue > 0)
++	iValue &= ~0x1;
++	int iNewDanger = (m_DangerPlots[idx] & ~0x1) + iValue;
++	if (iNewDanger < 0)
+ 	{
+-		iValue &= ~0x1;
++		iNewDanger = 0;
+ 	}
+ 
+-	m_DangerPlots[idx] = ((m_DangerPlots[idx] & ~0x1) + iValue) | iFlag;
++	m_DangerPlots[idx] = iNewDanger | iFlag;
+ }
+ 
+ /// Return the danger value of a given plot
+ int CvDangerPlots::GetDanger(const CvPlot& pPlot) const
+ {
+-	const int idx = pPlot.getX() + pPlot.getY() * GC.getMap().getGridWidth();
++	if (!m_bArrayAllocated)
++	{
++		return 0;
++	}
++	const int iGridWidth = GC.getMap().getGridWidth();
++	const int iGridHeight = GC.getMap().getGridHeight();
++	const int iX = pPlot.getX();
++	const int iY = pPlot.getY();
++	if (iX < 0 || iX >= iGridWidth || iY < 0 || iY >= iGridHeight)
++	{
++		return 0;
++	}
++	const int idx = iX + iY * iGridWidth;
++	if (idx < 0 || idx >= static_cast<int>(m_DangerPlots.size()))
++	{
++		return 0;
++	}
+ 	return m_DangerPlots[idx];
+ }
+ 
+@@ -956,8 +988,12 @@
+ 	kStream >> m_ePlayer;
+ 	kStream >> m_bArrayAllocated;
+ 
+-	int iGridSize;
++	int iGridSize = 0;
+ 	kStream >> iGridSize;
++	if (iGridSize < 0)
++	{
++		iGridSize = 0;
++	}
+ 
+ 	m_DangerPlots.resize(iGridSize);
+ 	for(int i = 0; i < iGridSize; i++)
+@@ -965,7 +1001,19 @@
+ 		kStream >> m_DangerPlots[i];
+ 	}
+ 
+-	m_bDirty = false;
++	const int iMapPlots = GC.getMap().numPlots();
++	if (m_bArrayAllocated && iGridSize != iMapPlots)
++	{
++		m_DangerPlots.assign(iMapPlots > 0 ? iMapPlots : 0, 0);
++		m_bArrayAllocated = (iMapPlots > 0);
++	}
++	else if (iGridSize == 0)
++	{
++		m_bArrayAllocated = false;
++	}
++
++	// m_bDirty is not serialized; mark allocated arrays dirty so all MP peers rebuild identically after load
++	m_bDirty = m_bArrayAllocated;
+ }
+ 
+ /// writes out danger plots info
+diff --git a/CvGame.cpp b/CvGame.cpp
+--- a/CvGame.cpp
++++ b/CvGame.cpp
+@@ -1608,7 +1608,8 @@
+ 
+ 						if ((getAIAutoPlay() == 0) && !(gDLL->GetAutorun()) && GAMESTATE_EXTENDED != getGameState())
+ 						{
+-							if (CvPreGame::slotStatus(getActivePlayer()) != SS_OBSERVER && !GET_PLAYER(getActivePlayer()).isAlive())
++							const PlayerTypes eActivePlayer = getActivePlayer();
++							if (eActivePlayer >= 0 && eActivePlayer < MAX_PLAYERS && CvPreGame::slotStatus(eActivePlayer) != SS_OBSERVER && !GET_PLAYER(eActivePlayer).isAlive())
+ 							{
+ 								setGameState(GAMESTATE_OVER);
+ 							}
+diff --git a/CvDiplomacyRequests.cpp b/CvDiplomacyRequests.cpp
+--- a/CvDiplomacyRequests.cpp
++++ b/CvDiplomacyRequests.cpp
+@@ -566,13 +566,6 @@
+ void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, DiploUIStateTypes eDiploType, const char *pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData /*= -1*/)
+ #endif
+ {
+-#if defined(MOD_AI_MP_DIPLOMACY)
+-	if (MOD_AI_MP_DIPLOMACY && GC.getGame().isNetworkMultiPlayer() && eToPlayer != GC.getGame().getActivePlayer())
+-	{
+-		return;
+-	}
+-#endif
+-
+ 	CvPlayer &kPlayer = GET_PLAYER(eToPlayer);
+ 	CvDiplomacyRequests *pkDiploRequests = kPlayer.GetDiplomacyRequests();
+ 	if (pkDiploRequests)
+@@ -587,12 +580,16 @@
+ #if defined(MOD_AI_MP_DIPLOMACY)
+ 		if (MOD_AI_MP_DIPLOMACY)
+ 		{
+-			// JdH => add now handles everything, from direct sending to adding notifications...
++			// Keep proposed-deal mutation synced on every peer before skipping local UI notification
+ 			if (!(CvPreGame::isHuman(eFromPlayer) && CvPreGame::isHuman(eToPlayer)))
+ 			{
+ 				// dummy deal for AI to Human requests
+ 				GC.getGame().GetGameDeals()->AddProposedDeal(CvDeal(eFromPlayer, eToPlayer));
+ 			}
++			if (GC.getGame().isNetworkMultiPlayer() && eToPlayer != GC.getGame().getActivePlayer())
++			{
++				return;
++			}
+ #if defined(MOD_API_PLAYER_LOGS)
+ 			pkDiploRequests->Add(eFromPlayer, eDiploType, eDiploMessage, pszMessage, eAnimationType, iExtraGameData);
+ #else
+@@ -639,18 +636,18 @@
+ 		CvAssert(eFromPlayer != NO_PLAYER);
+ 		CvAssertMsg(!GET_PLAYER(eFromPlayer).isHuman(), __FUNCTION__ " must not be used by a human player!");
+ 
+-		if (GC.getGame().isNetworkMultiPlayer() && eToPlayer != GC.getGame().getActivePlayer())
+-		{
+-			return;
+-		}
+-
+ 		CvPlayer &kTo = GET_PLAYER(eToPlayer);
+ 		CvDiplomacyRequests *pDiploRequests = kTo.GetDiplomacyRequests();
+ 		if (pDiploRequests && pkDeal)
+ 		{
+ 			CvAssert(pkDeal->GetFromPlayer() == eFromPlayer);
+ 			CvAssert(pkDeal->GetToPlayer() == eToPlayer);
++			// Keep proposed-deal mutation synced on every peer before skipping local UI notification
+ 			GC.getGame().GetGameDeals()->AddProposedDeal(*pkDeal); // propose the deal (needed for activation...)
++			if (GC.getGame().isNetworkMultiPlayer() && eToPlayer != GC.getGame().getActivePlayer())
++			{
++				return;
++			}
+ #if defined(MOD_API_PLAYER_LOGS)
+ 			pDiploRequests->Add(eFromPlayer, eDiploType, eDiploMessage, pszMessage, eAnimationType, -1);
+ #else

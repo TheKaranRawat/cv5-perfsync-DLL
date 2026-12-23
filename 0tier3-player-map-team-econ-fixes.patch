@@ -1,0 +1,125 @@
+diff --git a/CvEconomicAI.cpp b/CvEconomicAI.cpp
+--- a/CvEconomicAI.cpp
++++ b/CvEconomicAI.cpp
+@@ -380,6 +380,11 @@
+ 	kStream >> iEntriesToRead;
+ 
+ #define MAX_PLOT_ARRAY_SIZE	((152+1)*(96+1))
++	if(iEntriesToRead < 0)
++	{
++		CvAssertMsg(false, "CvEconomicAI::Read negative exploration plot count");
++		iEntriesToRead = 0;
++	}
+ 	int iMaxEntriesToRead = MIN(MAX_PLOT_ARRAY_SIZE, iEntriesToRead);
+ 
+ 	m_aiExplorationPlots.resize(iMaxEntriesToRead);
+@@ -401,6 +406,11 @@
+ 
+ 	// goody hut plots
+ 	kStream >> iEntriesToRead;
++	if(iEntriesToRead < 0)
++	{
++		CvAssertMsg(false, "CvEconomicAI::Read negative goody hut plot count");
++		iEntriesToRead = 0;
++	}
+ 	iMaxEntriesToRead = MIN(MAX_PLOT_ARRAY_SIZE, iEntriesToRead);
+ 	m_aiGoodyHutPlots.resize(iMaxEntriesToRead);
+ 	m_aiGoodyHutUnitAssignments.resize(iMaxEntriesToRead);
+diff --git a/CvStartPositioner.h b/CvStartPositioner.h
+--- a/CvStartPositioner.h
++++ b/CvStartPositioner.h
+@@ -37,9 +37,13 @@
+ 		m_iAreaID = source.m_iAreaID;
+ 	}
+ 
+-	bool operator<(const CvContinent& continent)
++	bool operator<(const CvContinent& continent) const
+ 	{
+-		return (m_uiFertilityNextRegion > continent.m_uiFertilityNextRegion);
++		if(m_uiFertilityNextRegion != continent.m_uiFertilityNextRegion)
++		{
++			return (m_uiFertilityNextRegion > continent.m_uiFertilityNextRegion);
++		}
++		return (m_iAreaID < continent.m_iAreaID);
+ 	}
+ 
+ 	void AddRegion()
+@@ -112,10 +116,25 @@
+ 		m_iNumCivsPlaced = source.m_iNumCivsPlaced;
+ 	}
+ 
+-	bool operator<(const CvStartRegion& continent)
++	bool operator<(const CvStartRegion& continent) const
+ 	{
+-		return (m_uiFertility / (m_iNumCivsPlaced + 1) >
+-		        continent.m_uiFertility / (continent.m_iNumCivsPlaced + 1));
++		const int iDenomA = (m_iNumCivsPlaced >= 0) ? (m_iNumCivsPlaced + 1) : 1;
++		const int iDenomB = (continent.m_iNumCivsPlaced >= 0) ? (continent.m_iNumCivsPlaced + 1) : 1;
++		const int iScoreA = m_uiFertility / iDenomA;
++		const int iScoreB = continent.m_uiFertility / iDenomB;
++		if(iScoreA != iScoreB)
++		{
++			return (iScoreA > iScoreB);
++		}
++		if(m_iAreaID != continent.m_iAreaID)
++		{
++			return (m_iAreaID < continent.m_iAreaID);
++		}
++		if(m_Boundaries.m_iSouthEdge != continent.m_Boundaries.m_iSouthEdge)
++		{
++			return (m_Boundaries.m_iSouthEdge < continent.m_Boundaries.m_iSouthEdge);
++		}
++		return (m_Boundaries.m_iWestEdge < continent.m_Boundaries.m_iWestEdge);
+ 	}
+ 
+ 	bool Contains(int iX, int iY)
+@@ -161,9 +180,13 @@
+ 		m_iRank = startRankObj.m_iRank;
+ 	}
+ 
+-	bool operator<(const CvPlayerStartRank& startRankObj)
++	bool operator<(const CvPlayerStartRank& startRankObj) const
+ 	{
+-		return (m_iRank < startRankObj.m_iRank);
++		if(m_iRank != startRankObj.m_iRank)
++		{
++			return (m_iRank < startRankObj.m_iRank);
++		}
++		return (m_iPlayerID < startRankObj.m_iPlayerID);
+ 	}
+ 
+ 	int m_iPlayerID;
+diff --git a/CvPlayer.cpp b/CvPlayer.cpp
+--- a/CvPlayer.cpp
++++ b/CvPlayer.cpp
+@@ -5364,7 +5364,7 @@
+ 	for (int iI = 0; iI < iNumPlots; iI++)
+ 	{
+ 		CvPlot* pkPlot = kMap.plotByIndexUnchecked(iI);
+-		if (pkPlot->getOwner() == ePlayer)
++		if (pkPlot != NULL && pkPlot->getOwner() == ePlayer)
+ 			pkPlot->updateYield();
+ 	}
+ }
+@@ -7097,11 +7097,20 @@
+ 			for(int iPlotLoop = 0; iPlotLoop < GC.getMap().numPlots(); iPlotLoop++)
+ 			{
+ 				pResourcePlot = GC.getMap().plotByIndexUnchecked(iPlotLoop);
++				if(pResourcePlot == NULL)
++				{
++					continue;
++				}
+ 				eResource = pResourcePlot->getResourceType();
+ 
+ 				if(eResource != NO_RESOURCE)
+ 				{
+-					CvResourceInfo& pResource = *GC.getResourceInfo(eResource);
++					CvResourceInfo* pResourceInfo = GC.getResourceInfo(eResource);
++					if(pResourceInfo == NULL)
++					{
++						continue;
++					}
++					CvResourceInfo& pResource = *pResourceInfo;
+ 					eResourceClassBonus = (ResourceClassTypes) GC.getInfoTypeForString("RESOURCECLASS_BONUS");
+ 
+ 					// No "Bonus" Resources (that only give Yield), because those are lame to get from a Hut
