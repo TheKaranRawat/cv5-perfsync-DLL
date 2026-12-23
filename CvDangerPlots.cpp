@@ -485,14 +485,20 @@ void CvDangerPlots::AddDanger(int iPlotX, int iPlotY, int iValue, bool bWithinOn
 	}
 	// Bit 0 is the "within one move" flag: OR it together, never add it, or two threats cancel each other out
 	const int iFlag = (m_DangerPlots[idx] & 0x1) | ((bWithinOneMove && iValue > 0) ? 0x1 : 0);
-	iValue &= ~0x1;
-	int iNewDanger = (m_DangerPlots[idx] & ~0x1) + iValue;
-	if (iNewDanger < 0)
+	const long long llAbsValue = (iValue >= 0) ? static_cast<long long>(iValue) : -static_cast<long long>(iValue);
+	const long long llDelta = (iValue >= 0) ? (llAbsValue & ~1LL) : -(llAbsValue & ~1LL);
+	const long long llMaxDanger = static_cast<long long>(0x7FFFFFFE); // INT_MAX & ~0x1
+	long long llNewDanger = static_cast<long long>(m_DangerPlots[idx] & ~0x1) + llDelta;
+	if (llNewDanger < 0)
 	{
-		iNewDanger = 0;
+		llNewDanger = 0;
+	}
+	else if (llNewDanger > llMaxDanger)
+	{
+		llNewDanger = llMaxDanger;
 	}
 
-	m_DangerPlots[idx] = iNewDanger | iFlag;
+	m_DangerPlots[idx] = static_cast<int>(llNewDanger) | iFlag;
 }
 
 /// Return the danger value of a given plot
@@ -988,28 +994,41 @@ void CvDangerPlots::Read(FDataStream& kStream)
 	kStream >> m_ePlayer;
 	kStream >> m_bArrayAllocated;
 
+	const int iMapPlots = GC.getMap().numPlots();
+	const int iMaxPlots = (iMapPlots > 0) ? iMapPlots : 0;
+
 	int iGridSize = 0;
 	kStream >> iGridSize;
 	if (iGridSize < 0)
 	{
+		CvAssertMsg(false, "CvDangerPlots::Read negative grid size");
 		iGridSize = 0;
 	}
 
-	m_DangerPlots.resize(iGridSize);
-	for(int i = 0; i < iGridSize; i++)
+	const int iEntriesToAllocate = (iGridSize <= iMaxPlots) ? iGridSize : iMaxPlots;
+	m_DangerPlots.resize(iEntriesToAllocate);
+	for (int i = 0; i < iEntriesToAllocate; i++)
 	{
 		kStream >> m_DangerPlots[i];
 	}
 
-	const int iMapPlots = GC.getMap().numPlots();
+	// Drain any extra entries within a sane cap (matches CvEconomicAI::Read) so the stream stays aligned
+	const int iMaxSkip = (152 + 1) * (96 + 1);
+	const int iSkipEnd = (iGridSize < iMaxSkip) ? iGridSize : iMaxSkip;
+	for (int i = iEntriesToAllocate; i < iSkipEnd; i++)
+	{
+		int iDummy = 0;
+		kStream >> iDummy;
+	}
+
 	if (m_bArrayAllocated && iGridSize != iMapPlots)
 	{
-		m_DangerPlots.resize(iMapPlots > 0 ? iMapPlots : 0);
-		for (int i = 0; i < iMapPlots; i++)
+		m_DangerPlots.resize(iMaxPlots);
+		for (int i = 0; i < iMaxPlots; i++)
 		{
 			m_DangerPlots[i] = 0;
 		}
-		m_bArrayAllocated = (iMapPlots > 0);
+		m_bArrayAllocated = (iMaxPlots > 0);
 	}
 	else if (iGridSize == 0)
 	{
