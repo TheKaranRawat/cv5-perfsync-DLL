@@ -608,7 +608,8 @@ void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPl
 		else
 		{
 #endif
-			if (!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == eToPlayer && (GC.getGame().isGameMultiPlayer() || kPlayer.isTurnActive()))
+			const bool bWarDeclaration = (eDiploType == DIPLO_UI_STATE_AI_DECLARED_WAR);
+			if (!CvPreGame::isNetworkMultiplayerGame() && GC.getGame().getActivePlayer() == eToPlayer && (bWarDeclaration || GC.getGame().isGameMultiPlayer() || kPlayer.isTurnActive()))
 			{
 				// Target is the active player and it is their turn, just send it right now
 				// (otherwise it is queued and shown as a notification when their turn starts)

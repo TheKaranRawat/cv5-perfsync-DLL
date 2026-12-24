@@ -15119,9 +15119,9 @@ void CvDiplomacyAI::DoBulliedCityStateStatement(PlayerTypes ePlayer, DiploStatem
 							// (the leader shown is this AI; the original call passed ePlayer, the human, as the speaker)
 							strText = GetDiploStringForMessage(DIPLO_MESSAGE_DOW_GENERIC);
 #if defined(MOD_API_PLAYER_LOGS)
-							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, DIPLO_MESSAGE_DOW_GENERIC, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
+							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, DIPLO_MESSAGE_DOW_GENERIC, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
 #else
-							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_BLANK_DISCUSSION, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
+							CvDiplomacyRequests::SendRequest(GetPlayer()->GetID(), ePlayer, DIPLO_UI_STATE_AI_DECLARED_WAR, strText, LEADERHEAD_ANIM_HATE_NEGATIVE);
 #endif
 						}
 					}
