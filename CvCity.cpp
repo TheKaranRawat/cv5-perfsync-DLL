@@ -776,6 +776,11 @@ void CvCity::init(int iID, PlayerTypes eOwner, int iX, int iY, bool bBumpUnits, 
 	{
 		chooseProduction();
 	}
+
+	if (GET_PLAYER(getOwner()).isHuman())
+	{
+		GetCityCitizens()->SetFocusType(CITY_AI_FOCUS_TYPE_FOOD);
+	}
 }
 
 //	--------------------------------------------------------------------------------
