@@ -524,6 +524,9 @@
     <ClCompile Include="CvCrashHandler.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="MPMPMaker.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="banned.h">
@@ -1064,6 +1067,9 @@
       <Filter>CustomMods</Filter>
     </ClInclude>
     <ClInclude Include="CvCrashHandler.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MPMPMaker.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

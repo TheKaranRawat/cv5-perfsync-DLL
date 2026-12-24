@@ -22,6 +22,7 @@
 #include "CvLuaLeague.h"
 
 #include "../CvGame.h"
+#include "../MPMPMaker.h"
 #include "../CvGameCoreUtils.h"
 #include "../CvInternalGameCoreUtils.h"
 #include "../CvGameTextMgr.h"
@@ -458,6 +459,7 @@ void CvLuaGame::RegisterMembers(lua_State* L)
 	Method(GetMinimumVassalTaxTurns);
 	Method(GetVassalageEnabledEra);
 #endif
+	MPMP::RegisterLua(L);
 }
 //------------------------------------------------------------------------------
 
