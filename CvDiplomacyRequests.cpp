@@ -223,6 +223,59 @@ void CvDiplomacyRequests::Update(void)
 }
 
 //	----------------------------------------------------------------------------
+//	Turn queued AI requests into notifications (single player only)
+void CvDiplomacyRequests::AddAIRequestNotifications()
+{
+	// Queued AI requests become notifications instead of popping up the leader screen
+	CvNotifications *pNotifications = GET_PLAYER(m_ePlayer).GetNotifications();
+	if (pNotifications && !GC.getGame().isGameMultiPlayer())
+	{
+		for (RequestList::iterator iter = m_aRequests.begin(); iter != m_aRequests.end(); ++iter)
+		{
+			if (iter->m_iLookupIndex < 0 && iter->m_eFromPlayer != NO_PLAYER && !GET_PLAYER(iter->m_eFromPlayer).isHuman())
+			{
+				CvPlayer &kFrom = GET_PLAYER(iter->m_eFromPlayer);
+				CvString leaderMessage = CvString::format("%s: %s", kFrom.getName(), iter->m_strMessage.GetCString());
+
+				// Notification title: describe what the AI wants, otherwise fall back to the civ name
+				CvString strSummary = kFrom.getCivilizationDescription();
+				const char *szSummaryKey = NULL;
+				switch (iter->m_eDiploType)
+				{
+				case DIPLO_UI_STATE_TRADE_AI_MAKES_OFFER:
+				case DIPLO_UI_STATE_TRADE_AI_MAKES_REQUEST:
+					szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_TRADE_OFFER";
+					break;
+				case DIPLO_UI_STATE_TRADE_AI_MAKES_DEMAND:
+					szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_DEMAND";
+					break;
+				case DIPLO_UI_STATE_AI_DECLARED_WAR:
+					szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_DECLARED_WAR";
+					break;
+				default:
+					break;
+				}
+				if (szSummaryKey)
+				{
+					Localization::String locSummary = Localization::Lookup(szSummaryKey);
+					strSummary = locSummary.toUTF8();
+				}
+				else
+				{
+					// Anything else: "<civ name> Approaches"
+					Localization::String locSummary = Localization::Lookup("TXT_KEY_NOTIFICATION_SUMMARY_AI_APPROACHES");
+					locSummary << kFrom.getCivilizationDescription();
+					strSummary = locSummary.toUTF8();
+				}
+
+				// iY == -2 marks this as a queued AI request (see CvNotifications)
+				iter->m_iLookupIndex = pNotifications->Add(NOTIFICATION_PLAYER_DEAL_RECEIVED, leaderMessage.GetCString(), strSummary.GetCString(), iter->m_eFromPlayer, -2, -1, iter->m_eFromPlayer);
+			}
+		}
+	}
+}
+
+//	----------------------------------------------------------------------------
 //	Called from within CvPlayer at the beginning of the turn
 void CvDiplomacyRequests::BeginTurn(void)
 {
@@ -245,54 +298,7 @@ void CvDiplomacyRequests::BeginTurn(void)
 #endif
 	{
 		m_eNextAIPlayer = (PlayerTypes)0;
-
-		// Queued AI requests become notifications instead of popping up the leader screen
-		CvNotifications *pNotifications = GET_PLAYER(m_ePlayer).GetNotifications();
-		if (pNotifications && !GC.getGame().isGameMultiPlayer())
-		{
-			for (RequestList::iterator iter = m_aRequests.begin(); iter != m_aRequests.end(); ++iter)
-			{
-				if (iter->m_iLookupIndex < 0 && iter->m_eFromPlayer != NO_PLAYER && !GET_PLAYER(iter->m_eFromPlayer).isHuman())
-				{
-					CvPlayer &kFrom = GET_PLAYER(iter->m_eFromPlayer);
-					CvString leaderMessage = CvString::format("%s: %s", kFrom.getName(), iter->m_strMessage.GetCString());
-
-					// Notification title: describe what the AI wants, otherwise fall back to the civ name
-					CvString strSummary = kFrom.getCivilizationDescription();
-					const char *szSummaryKey = NULL;
-					switch (iter->m_eDiploType)
-					{
-					case DIPLO_UI_STATE_TRADE_AI_MAKES_OFFER:
-					case DIPLO_UI_STATE_TRADE_AI_MAKES_REQUEST:
-						szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_TRADE_OFFER";
-						break;
-					case DIPLO_UI_STATE_TRADE_AI_MAKES_DEMAND:
-						szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_DEMAND";
-						break;
-					case DIPLO_UI_STATE_AI_DECLARED_WAR:
-						szSummaryKey = "TXT_KEY_NOTIFICATION_SUMMARY_AI_DECLARED_WAR";
-						break;
-					default:
-						break;
-					}
-					if (szSummaryKey)
-					{
-						Localization::String locSummary = Localization::Lookup(szSummaryKey);
-						strSummary = locSummary.toUTF8();
-					}
-					else
-					{
-						// Anything else: "<civ name> Approaches"
-						Localization::String locSummary = Localization::Lookup("TXT_KEY_NOTIFICATION_SUMMARY_AI_APPROACHES");
-						locSummary << kFrom.getCivilizationDescription();
-						strSummary = locSummary.toUTF8();
-					}
-
-					// iY == -2 marks this as a queued AI request (see CvNotifications)
-					iter->m_iLookupIndex = pNotifications->Add(NOTIFICATION_PLAYER_DEAL_RECEIVED, leaderMessage.GetCString(), strSummary.GetCString(), iter->m_eFromPlayer, -2, -1, iter->m_eFromPlayer);
-				}
-			}
-		}
+		AddAIRequestNotifications();
 	}
 }
 
