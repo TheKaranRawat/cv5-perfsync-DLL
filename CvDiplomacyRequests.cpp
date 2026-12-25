@@ -572,6 +572,20 @@ void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPl
 void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, DiploUIStateTypes eDiploType, const char *pszMessage, LeaderheadAnimationTypes eAnimationType, int iExtraGameData /*= -1*/)
 #endif
 {
+#if defined(MOD_API_PLAYER_LOGS)
+	// Single player: AI greetings become a notification, even during the human's turn
+	if (eDiploMessage == DIPLO_MESSAGE_INTRO && !GC.getGame().isGameMultiPlayer())
+	{
+		CvDiplomacyRequests *pkGreetRequests = GET_PLAYER(eToPlayer).GetDiplomacyRequests();
+		if (pkGreetRequests)
+		{
+			pkGreetRequests->Add(eFromPlayer, eDiploType, eDiploMessage, pszMessage, eAnimationType, iExtraGameData);
+			pkGreetRequests->AddAIRequestNotifications();
+		}
+		return;
+	}
+#endif
+
 #if defined(MOD_AI_MP_DIPLOMACY)
 	if (MOD_AI_MP_DIPLOMACY && GC.getGame().isNetworkMultiPlayer() && eToPlayer != GC.getGame().getActivePlayer())
 	{
