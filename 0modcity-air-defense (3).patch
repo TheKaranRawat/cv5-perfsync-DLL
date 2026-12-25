@@ -1,0 +1,331 @@
+diff --git a/CvCity.cpp b/CvCity.cpp
+index 5beee68..1d7537a 100644
+--- a/CvCity.cpp
++++ b/CvCity.cpp
+@@ -198,6 +198,7 @@ CvCity::CvCity() :
+ 	, m_bProductionAutomated("CvCity::m_bProductionAutomated", m_syncArchive)
+ 	, m_bLayoutDirty("CvCity::m_bLayoutDirty", m_syncArchive)
+ 	, m_bMadeAttack("CvCity::m_bMadeAttack", m_syncArchive)
++	, m_iAirInterceptionsMade("CvCity::m_iAirInterceptionsMade", m_syncArchive)
+ 	, m_bOccupied("CvCity::m_bOccupied", m_syncArchive)
+ 	, m_bPuppet("CvCity::m_bPuppet", m_syncArchive)
+ 	, m_bEverCapital("CvCity::m_bEverCapital", m_syncArchive)
+@@ -943,6 +944,7 @@ void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructo
+ 	m_bProductionAutomated = false;
+ 	m_bLayoutDirty = false;
+ 	m_bMadeAttack = false;
++	m_iAirInterceptionsMade = 0;
+ 	m_bOccupied = false;
+ 	m_bPuppet = false;
+ 	m_bIgnoreCityForHappiness = false;
+@@ -1770,6 +1772,7 @@ void CvCity::doTurn()
+ 
+ 	setDrafted(false);
+ 	setMadeAttack(false);
++	m_iAirInterceptionsMade = 0;
+ 	GetCityBuildings()->SetSoldBuildingThisTurn(false);
+ 
+ 	DoUpdateFeatureSurrounded();
+@@ -18427,3 +18430,93 @@ int CvCity::CountWorkedTerrain(TerrainTypes iTerrainType) const
+ 	return iCount;
+ }
+ #endif
++
++//	--------------------------------------------------------------------------------
++/// Is a human ground or naval combat unit, at war with eCityTeam, next to this plot?
++static bool IsAirDefenseSuppressed(int iX, int iY, TeamTypes eCityTeam)
++{
++	for(int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
++	{
++		CvPlot* pPlot = plotDirection(iX, iY, (DirectionTypes)iDir);
++		if(pPlot == NULL)
++			continue;
++
++		for(int iUnit = 0; iUnit < pPlot->getNumUnits(); iUnit++)
++		{
++			CvUnit* pUnit = pPlot->getUnitByIndex(iUnit);
++			if(pUnit != NULL && !pUnit->isDelayedDeath() && pUnit->IsCombatUnit() && pUnit->getDomainType() != DOMAIN_AIR
++				&& pUnit->isHuman() && GET_TEAM(eCityTeam).isAtWar(pUnit->getTeam()))
++			{
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++//	--------------------------------------------------------------------------------
++/// Nearest AI city able to intercept an air strike on this plot, or NULL.
++/// Uses only synchronized game state, in a fixed order, so every client picks the same city.
++CvCity* CvCity::FindAirInterceptionCity(const CvUnit& kAttacker, const CvPlot& kTargetPlot)
++{
++	if(!kAttacker.isHuman())
++		return NULL;
++
++	CvCity* pBestCity = NULL;
++	int iBestDistance = AIR_INTERCEPT_RANGE + 1;
++
++	for(int iPlayer = 0; iPlayer < MAX_CIV_PLAYERS; iPlayer++)
++	{
++		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
++		if(!kPlayer.isAlive() || kPlayer.isHuman() || !GET_TEAM(kPlayer.getTeam()).isAtWar(kAttacker.getTeam()))
++			continue;
++
++		int iLoop = 0;
++		for(CvCity* pCity = kPlayer.firstCity(&iLoop); pCity != NULL; pCity = kPlayer.nextCity(&iLoop))
++		{
++			// Cheap checks first; the adjacency scan only runs for a city that could win
++			if(pCity->m_iAirInterceptionsMade >= AIR_INTERCEPT_PER_TURN)
++				continue;
++
++			const int iDistance = plotDistance(pCity->getX(), pCity->getY(), kTargetPlot.getX(), kTargetPlot.getY());
++			if(iDistance >= iBestDistance || IsAirDefenseSuppressed(pCity->getX(), pCity->getY(), kPlayer.getTeam()))
++				continue;
++
++			pBestCity = pCity;
++			iBestDistance = iDistance;
++		}
++	}
++	return pBestCity;
++}
++
++//	--------------------------------------------------------------------------------
++/// Same damage curve as CvUnit::GetInterceptionDamage(), for a full-health interceptor of fixed strength.
++/// Draws from the synchronized RNG: only call while resolving a real attack.
++int CvCity::GetAirInterceptionDamage(const CvUnit& kAttacker) const
++{
++	// Combat strengths are stored x100
++	const int iCityStrength = AIR_INTERCEPT_STRENGTH * 100;
++	const int iAttackerStrength = std::max(1, kAttacker.GetMaxRangedCombatStrength(NULL, /*pCity*/ NULL, true, /*bForRangedAttack*/ false));
++
++	int iDamage = GC.getINTERCEPTION_SAME_STRENGTH_MIN_DAMAGE();
++	iDamage += GC.getGame().getJonRandNum(GC.getINTERCEPTION_SAME_STRENGTH_POSSIBLE_EXTRA_DAMAGE(), "City Interception Damage");
++
++	double fRatio = double(std::max(iCityStrength, iAttackerStrength)) / std::min(iCityStrength, iAttackerStrength);
++	fRatio = (pow((fRatio + 3) / 4, 4.0) + 1) / 2;
++	if(iAttackerStrength > iCityStrength)
++		fRatio = 1 / fRatio;
++
++	// Clamp before converting, so a very weak attacker cannot overflow an int
++	double fDamage = std::min(iDamage * fRatio, 1000000.0);
++	iDamage = int(fDamage);
++	iDamage *= (100 + kAttacker.GetInterceptionDefenseDamageModifier());
++	iDamage /= 100;
++
++	return std::max(1, iDamage / 100);
++}
++
++//	--------------------------------------------------------------------------------
++void CvCity::UseAirInterception()
++{
++	m_iAirInterceptionsMade = m_iAirInterceptionsMade + 1;
++}
+diff --git a/CvCity.h b/CvCity.h
+index c880b8b..4b2ef3f 100644
+--- a/CvCity.h
++++ b/CvCity.h
+@@ -805,6 +805,12 @@ public:
+ 	bool isMadeAttack() const;
+ 	void setMadeAttack(bool bNewValue);
+ 
++	// City air defense: AI cities intercept human aircraft
++	enum { AIR_INTERCEPT_PER_TURN = 4, AIR_INTERCEPT_RANGE = 4, AIR_INTERCEPT_STRENGTH = 200 };
++	static CvCity* FindAirInterceptionCity(const CvUnit& kAttacker, const CvPlot& kTargetPlot);
++	int GetAirInterceptionDamage(const CvUnit& kAttacker) const;
++	void UseAirInterception();
++
+ #if defined(MOD_EVENTS_CITY_BOMBARD)
+ 	int getBombardRange(bool& bIndirectFireAllowed) const;
+ 	int getBombardRange() const;
+@@ -1086,6 +1092,7 @@ protected:
+ 	FAutoVariable<bool, CvCity> m_bProductionAutomated;
+ 	FAutoVariable<bool, CvCity> m_bLayoutDirty;
+ 	FAutoVariable<bool, CvCity> m_bMadeAttack;
++	FAutoVariable<int, CvCity> m_iAirInterceptionsMade;
+ 	FAutoVariable<bool, CvCity> m_bOccupied;
+ 	FAutoVariable<bool, CvCity> m_bPuppet;
+ 	bool m_bIgnoreCityForHappiness;
+diff --git a/CvStructs.cpp b/CvStructs.cpp
+index aac01cb..5dac6e2 100644
+--- a/CvStructs.cpp
++++ b/CvStructs.cpp
+@@ -179,6 +179,9 @@ void checkBattleUnitType(BattleUnitTypes unitType)
+ //! \brief      Constructor
+ //------------------------------------------------------------------------------------------------
+ CvCombatInfo::CvCombatInfo() :
++	m_iInterceptingCityOwner(-1),
++	m_iInterceptingCityID(-1),
++	m_iCityInterceptionDamage(0),
+ 	m_pTargetPlot(NULL),
+ 	m_bAttackerAdvances(false),
+ 	m_bAttackIsRanged(false),
+@@ -207,6 +210,9 @@ CvCombatInfo::CvCombatInfo() :
+ 
+ CvCombatInfo& CvCombatInfo::operator=(const CvCombatInfo& rhs)
+ {
++	m_iInterceptingCityOwner = rhs.m_iInterceptingCityOwner;
++	m_iInterceptingCityID = rhs.m_iInterceptingCityID;
++	m_iCityInterceptionDamage = rhs.m_iCityInterceptionDamage;
+ 	m_pTargetPlot = rhs.m_pTargetPlot;
+ 	m_bAttackerAdvances = rhs.m_bAttackerAdvances;
+ 	m_bAttackIsRanged = rhs.m_bAttackIsRanged;
+diff --git a/CvStructs.h b/CvStructs.h
+index 3b3c247..0121411 100644
+--- a/CvStructs.h
++++ b/CvStructs.h
+@@ -290,6 +290,13 @@ public:
+ 
+ 	const CvCombatMemberEntry* getCombatMember(BattleUnitTypes unitType) const;
+ 
++	// City that intercepted an air strike. Kept apart from BATTLE_UNIT_INTERCEPTOR, which the engine expects to be a unit.
++	// Held as owner + ID, not a pointer, so a city removed by an event handler cannot dangle
++	int getInterceptingCityOwner() const { return m_iInterceptingCityOwner; }
++	int getInterceptingCityID() const { return m_iInterceptingCityID; }
++	int getCityInterceptionDamage() const { return m_iCityInterceptionDamage; }
++	void setCityInterception(int iOwner, int iCityID, int iDamage) { m_iInterceptingCityOwner = iOwner; m_iInterceptingCityID = iCityID; m_iCityInterceptionDamage = iDamage; }
++
+ 	CvPlot* getPlot() const;
+ 	void setPlot(CvPlot* plot);
+ 
+@@ -349,6 +356,10 @@ public:
+ 	void setDamageMemberCount(int iDamageMemberCount);
+ 
+ protected:
++	int			m_iInterceptingCityOwner;	//!< -1 if no city intercepted
++	int			m_iInterceptingCityID;
++	int			m_iCityInterceptionDamage;
++
+ 	CvUnit* 	m_pUnits[BATTLE_UNIT_COUNT];					//!< The units involved
+ 	CvCity* 	m_pCities[BATTLE_UNIT_COUNT];					//!< The cities involved
+ 
+diff --git a/CvUnitCombat.cpp b/CvUnitCombat.cpp
+index 7a40c7f..db27f56 100644
+--- a/CvUnitCombat.cpp
++++ b/CvUnitCombat.cpp
+@@ -1391,10 +1391,21 @@ void CvUnitCombat::GenerateAirCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender,
+ 	//////////////////////////////////////////////////////////////////////
+ 
+ 	// Any interception to be done?
+-	CvUnit* pInterceptor = kAttacker.GetBestInterceptor(plot, pkDefender);
++	// An AI city gets first shot at human aircraft; unit interceptors cover the rest
++	CvCity* pInterceptCity = CvCity::FindAirInterceptionCity(kAttacker, plot);
++	CvUnit* pInterceptor = pInterceptCity ? NULL : kAttacker.GetBestInterceptor(plot, pkDefender);
+ 	int iInterceptionDamage = 0;
+ 
+-	if(pInterceptor != NULL && pInterceptor != pkDefender)
++	if(pInterceptCity != NULL)
++	{
++		// Evasion works as it does against units; the city spends an interception either way
++		if(GC.getGame().getJonRandNum(100, "Evasion Rand") >= kAttacker.evasionProbability())
++		{
++			iInterceptionDamage = pInterceptCity->GetAirInterceptionDamage(kAttacker);
++		}
++		pkCombatInfo->setCityInterception(pInterceptCity->getOwner(), pInterceptCity->GetID(), iInterceptionDamage);
++	}
++	else if(pInterceptor != NULL && pInterceptor != pkDefender)
+ 	{
+ 		pkCombatInfo->setUnit(BATTLE_UNIT_INTERCEPTOR, pInterceptor);
+ 		// Does the attacker evade?
+@@ -1576,7 +1587,7 @@ void CvUnitCombat::GenerateAirCombatInfo(CvUnit& kAttacker, CvUnit* pkDefender,
+ 	pkCombatInfo->setUpdateGlobal(BATTLE_UNIT_DEFENDER, !bBarbarian);
+ #endif
+ 
+-	if (iInterceptionDamage > 0)
++	if (iInterceptionDamage > 0 && pInterceptor != NULL)
+ 	{
+ 		iExperience = /*2*/ GC.getEXPERIENCE_DEFENDING_AIR_SWEEP_GROUND();
+ 		pkCombatInfo->setExperience( BATTLE_UNIT_INTERCEPTOR, iExperience );
+@@ -1641,6 +1652,35 @@ void CvUnitCombat::ResolveAirUnitVsCombat(const CvCombatInfo& kCombatInfo, uint
+ 	int iActivePlayerID = GC.getGame().getActivePlayer();
+ 	CvString strBuffer;
+ 
++	// Interception by a city
++	const int iCityDamage = kCombatInfo.getCityInterceptionDamage();
++	iDefenderDamageInflicted += iCityDamage;	// 0 if no city intercepted
++
++	CvCity* pInterceptCity = NULL;
++	const int iCityOwner = kCombatInfo.getInterceptingCityOwner();
++	if(iCityOwner >= 0 && iCityOwner < MAX_PLAYERS)
++		pInterceptCity = GET_PLAYER((PlayerTypes)iCityOwner).getCity(kCombatInfo.getInterceptingCityID());
++
++	if(pInterceptCity != NULL && pkAttacker != NULL)
++	{
++		pInterceptCity->UseAirInterception();
++
++		// Written on every client; damage 0 means the aircraft evaded
++		CUSTOMLOG("CityAirDefense: turn %i, city %s (player %i) intercepted %s (player %i, unit %i), damage %i",
++			GC.getGame().getGameTurn(), pInterceptCity->getName().GetCString(), iCityOwner,
++			pkAttacker->getName().GetCString(), pkAttacker->getOwner(), pkAttacker->GetID(), iCityDamage);
++
++		// Message text is local UI only
++		if(iCityDamage > 0 && iActivePlayerID == pkAttacker->getOwner())
++		{
++			Localization::String strUnit = Localization::Lookup(pkAttacker->getNameKey());
++			Localization::String strCity = Localization::Lookup(pInterceptCity->getNameKey());
++			strBuffer.Format("Your %s was intercepted by the air defenses of %s (%d damage)!", strUnit.toUTF8(), strCity.toUTF8(), iCityDamage);
++			pkDLLInterface->AddMessage(uiParentEventID, pkAttacker->getOwner(), true, GC.getEVENT_MESSAGE_TIME(), strBuffer);
++			MILITARYLOG(pkAttacker->getOwner(), strBuffer.c_str(), pInterceptCity->plot(), pInterceptCity->getOwner());
++		}
++	}
++
+ 	if(pkTargetPlot)
+ 	{
+ 		if(!pkTargetPlot->isCity())
+@@ -3764,6 +3804,57 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackAirSweep(CvUnit& kAttacker, CvPl
+ 		return eResult;
+ 	}
+ 
++	// A sweep draws out an AI city first, the same order as an air strike. Treated like a ground AA gun:
++	// reduced damage, no evasion roll, no XP. No combat animation, as the engine needs a defending unit.
++	CvCity* pInterceptCity = CvCity::FindAirInterceptionCity(kAttacker, targetPlot);
++	if(pInterceptCity != NULL)
++	{
++		kAttacker.SetAutomateType(NO_AUTOMATE);
++		kAttacker.setMadeAttack(true);
++		pInterceptCity->UseAirInterception();
++
++		int iDamage = pInterceptCity->GetAirInterceptionDamage(kAttacker);
++		iDamage *= GC.getAIR_SWEEP_INTERCEPTION_DAMAGE_MOD();
++		iDamage /= 100;
++
++		CUSTOMLOG("CityAirDefense: turn %i, city %s (player %i) intercepted air sweep by %s (player %i, unit %i), damage %i",
++			GC.getGame().getGameTurn(), pInterceptCity->getName().GetCString(), pInterceptCity->getOwner(),
++			kAttacker.getName().GetCString(), kAttacker.getOwner(), kAttacker.GetID(), iDamage);
++
++		// Message text is local UI only
++		if(kAttacker.getOwner() == GC.getGame().getActivePlayer())
++		{
++			Localization::String strUnit = Localization::Lookup(kAttacker.getNameKey());
++			Localization::String strCity = Localization::Lookup(pInterceptCity->getNameKey());
++			CvString strBuffer;
++			strBuffer.Format("Your %s was intercepted by the air defenses of %s (%d damage)!", strUnit.toUTF8(), strCity.toUTF8(), iDamage);
++			GC.GetEngineUserInterface()->AddMessage(0, kAttacker.getOwner(), true, GC.getEVENT_MESSAGE_TIME(), strBuffer);
++			MILITARYLOG(kAttacker.getOwner(), strBuffer.c_str(), pInterceptCity->plot(), pInterceptCity->getOwner());
++		}
++
++#if defined(MOD_API_UNIT_STATS)
++		kAttacker.changeDamage(iDamage, pInterceptCity->getOwner(), -1);
++#else
++		kAttacker.changeDamage(iDamage, pInterceptCity->getOwner());
++#endif
++		if(kAttacker.IsDead())
++		{
++			auto_ptr<ICvUnit1> pDllAttacker = GC.WrapUnitPointer(&kAttacker);
++			gDLL->GameplayUnitDestroyedInCombat(pDllAttacker.get());
++		}
++
++		// Same clean-up as ResolveAirSweep(). A dead unit is only removed later, so it is still valid here.
++		kAttacker.ClearMissionQueue(GetPostCombatDelay());
++		kAttacker.changeMoves(-GC.getMOVE_DENOMINATOR());
++		if(!kAttacker.canMoveAfterAttacking())
++		{
++			kAttacker.finishMoves();
++		}
++		GET_PLAYER(kAttacker.getOwner()).GetTacticalAI()->CombatResolved(&kAttacker, false);
++
++		return ATTACK_COMPLETED;
++	}
++
+ 	CvUnit* pInterceptor = kAttacker.GetBestInterceptor(targetPlot);
+ 	kAttacker.SetAutomateType(NO_AUTOMATE);
+ 

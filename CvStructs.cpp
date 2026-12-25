@@ -179,6 +179,9 @@ void checkBattleUnitType(BattleUnitTypes unitType)
 //! \brief      Constructor
 //------------------------------------------------------------------------------------------------
 CvCombatInfo::CvCombatInfo() :
+	m_iInterceptingCityOwner(-1),
+	m_iInterceptingCityID(-1),
+	m_iCityInterceptionDamage(0),
 	m_pTargetPlot(NULL),
 	m_bAttackerAdvances(false),
 	m_bAttackIsRanged(false),
@@ -207,6 +210,9 @@ CvCombatInfo::CvCombatInfo() :
 
 CvCombatInfo& CvCombatInfo::operator=(const CvCombatInfo& rhs)
 {
+	m_iInterceptingCityOwner = rhs.m_iInterceptingCityOwner;
+	m_iInterceptingCityID = rhs.m_iInterceptingCityID;
+	m_iCityInterceptionDamage = rhs.m_iCityInterceptionDamage;
 	m_pTargetPlot = rhs.m_pTargetPlot;
 	m_bAttackerAdvances = rhs.m_bAttackerAdvances;
 	m_bAttackIsRanged = rhs.m_bAttackIsRanged;

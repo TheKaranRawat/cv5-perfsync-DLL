@@ -805,6 +805,12 @@ public:
 	bool isMadeAttack() const;
 	void setMadeAttack(bool bNewValue);
 
+	// City air defense: AI cities intercept human aircraft
+	enum { AIR_INTERCEPT_PER_TURN = 4, AIR_INTERCEPT_RANGE = 4, AIR_INTERCEPT_STRENGTH = 200 };
+	static CvCity* FindAirInterceptionCity(const CvUnit& kAttacker, const CvPlot& kTargetPlot);
+	int GetAirInterceptionDamage(const CvUnit& kAttacker) const;
+	void UseAirInterception();
+
 #if defined(MOD_EVENTS_CITY_BOMBARD)
 	int getBombardRange(bool& bIndirectFireAllowed) const;
 	int getBombardRange() const;
@@ -1086,6 +1092,7 @@ protected:
 	FAutoVariable<bool, CvCity> m_bProductionAutomated;
 	FAutoVariable<bool, CvCity> m_bLayoutDirty;
 	FAutoVariable<bool, CvCity> m_bMadeAttack;
+	FAutoVariable<int, CvCity> m_iAirInterceptionsMade;
 	FAutoVariable<bool, CvCity> m_bOccupied;
 	FAutoVariable<bool, CvCity> m_bPuppet;
 	bool m_bIgnoreCityForHappiness;

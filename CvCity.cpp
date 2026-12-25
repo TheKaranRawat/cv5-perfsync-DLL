@@ -198,6 +198,7 @@ CvCity::CvCity() :
 	, m_bProductionAutomated("CvCity::m_bProductionAutomated", m_syncArchive)
 	, m_bLayoutDirty("CvCity::m_bLayoutDirty", m_syncArchive)
 	, m_bMadeAttack("CvCity::m_bMadeAttack", m_syncArchive)
+	, m_iAirInterceptionsMade("CvCity::m_iAirInterceptionsMade", m_syncArchive)
 	, m_bOccupied("CvCity::m_bOccupied", m_syncArchive)
 	, m_bPuppet("CvCity::m_bPuppet", m_syncArchive)
 	, m_bEverCapital("CvCity::m_bEverCapital", m_syncArchive)
@@ -943,6 +944,7 @@ void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructo
 	m_bProductionAutomated = false;
 	m_bLayoutDirty = false;
 	m_bMadeAttack = false;
+	m_iAirInterceptionsMade = 0;
 	m_bOccupied = false;
 	m_bPuppet = false;
 	m_bIgnoreCityForHappiness = false;
@@ -1770,6 +1772,7 @@ void CvCity::doTurn()
 
 	setDrafted(false);
 	setMadeAttack(false);
+	m_iAirInterceptionsMade = 0;
 	GetCityBuildings()->SetSoldBuildingThisTurn(false);
 
 	DoUpdateFeatureSurrounded();
@@ -18427,3 +18430,93 @@ int CvCity::CountWorkedTerrain(TerrainTypes iTerrainType) const
 	return iCount;
 }
 #endif
+
+//	--------------------------------------------------------------------------------
+/// Is a human ground or naval combat unit, at war with eCityTeam, next to this plot?
+static bool IsAirDefenseSuppressed(int iX, int iY, TeamTypes eCityTeam)
+{
+	for(int iDir = 0; iDir < NUM_DIRECTION_TYPES; iDir++)
+	{
+		CvPlot* pPlot = plotDirection(iX, iY, (DirectionTypes)iDir);
+		if(pPlot == NULL)
+			continue;
+
+		for(int iUnit = 0; iUnit < pPlot->getNumUnits(); iUnit++)
+		{
+			CvUnit* pUnit = pPlot->getUnitByIndex(iUnit);
+			if(pUnit != NULL && !pUnit->isDelayedDeath() && pUnit->IsCombatUnit() && pUnit->getDomainType() != DOMAIN_AIR
+				&& pUnit->isHuman() && GET_TEAM(eCityTeam).isAtWar(pUnit->getTeam()))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+//	--------------------------------------------------------------------------------
+/// Nearest AI city able to intercept an air strike on this plot, or NULL.
+/// Uses only synchronized game state, in a fixed order, so every client picks the same city.
+CvCity* CvCity::FindAirInterceptionCity(const CvUnit& kAttacker, const CvPlot& kTargetPlot)
+{
+	if(!kAttacker.isHuman())
+		return NULL;
+
+	CvCity* pBestCity = NULL;
+	int iBestDistance = AIR_INTERCEPT_RANGE + 1;
+
+	for(int iPlayer = 0; iPlayer < MAX_CIV_PLAYERS; iPlayer++)
+	{
+		CvPlayer& kPlayer = GET_PLAYER((PlayerTypes)iPlayer);
+		if(!kPlayer.isAlive() || kPlayer.isHuman() || !GET_TEAM(kPlayer.getTeam()).isAtWar(kAttacker.getTeam()))
+			continue;
+
+		int iLoop = 0;
+		for(CvCity* pCity = kPlayer.firstCity(&iLoop); pCity != NULL; pCity = kPlayer.nextCity(&iLoop))
+		{
+			// Cheap checks first; the adjacency scan only runs for a city that could win
+			if(pCity->m_iAirInterceptionsMade >= AIR_INTERCEPT_PER_TURN)
+				continue;
+
+			const int iDistance = plotDistance(pCity->getX(), pCity->getY(), kTargetPlot.getX(), kTargetPlot.getY());
+			if(iDistance >= iBestDistance || IsAirDefenseSuppressed(pCity->getX(), pCity->getY(), kPlayer.getTeam()))
+				continue;
+
+			pBestCity = pCity;
+			iBestDistance = iDistance;
+		}
+	}
+	return pBestCity;
+}
+
+//	--------------------------------------------------------------------------------
+/// Same damage curve as CvUnit::GetInterceptionDamage(), for a full-health interceptor of fixed strength.
+/// Draws from the synchronized RNG: only call while resolving a real attack.
+int CvCity::GetAirInterceptionDamage(const CvUnit& kAttacker) const
+{
+	// Combat strengths are stored x100
+	const int iCityStrength = AIR_INTERCEPT_STRENGTH * 100;
+	const int iAttackerStrength = std::max(1, kAttacker.GetMaxRangedCombatStrength(NULL, /*pCity*/ NULL, true, /*bForRangedAttack*/ false));
+
+	int iDamage = GC.getINTERCEPTION_SAME_STRENGTH_MIN_DAMAGE();
+	iDamage += GC.getGame().getJonRandNum(GC.getINTERCEPTION_SAME_STRENGTH_POSSIBLE_EXTRA_DAMAGE(), "City Interception Damage");
+
+	double fRatio = double(std::max(iCityStrength, iAttackerStrength)) / std::min(iCityStrength, iAttackerStrength);
+	fRatio = (pow((fRatio + 3) / 4, 4.0) + 1) / 2;
+	if(iAttackerStrength > iCityStrength)
+		fRatio = 1 / fRatio;
+
+	// Clamp before converting, so a very weak attacker cannot overflow an int
+	double fDamage = std::min(iDamage * fRatio, 1000000.0);
+	iDamage = int(fDamage);
+	iDamage *= (100 + kAttacker.GetInterceptionDefenseDamageModifier());
+	iDamage /= 100;
+
+	return std::max(1, iDamage / 100);
+}
+
+//	--------------------------------------------------------------------------------
+void CvCity::UseAirInterception()
+{
+	m_iAirInterceptionsMade = m_iAirInterceptionsMade + 1;
+}

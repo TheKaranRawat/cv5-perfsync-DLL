@@ -290,6 +290,13 @@ public:
 
 	const CvCombatMemberEntry* getCombatMember(BattleUnitTypes unitType) const;
 
+	// City that intercepted an air strike. Kept apart from BATTLE_UNIT_INTERCEPTOR, which the engine expects to be a unit.
+	// Held as owner + ID, not a pointer, so a city removed by an event handler cannot dangle
+	int getInterceptingCityOwner() const { return m_iInterceptingCityOwner; }
+	int getInterceptingCityID() const { return m_iInterceptingCityID; }
+	int getCityInterceptionDamage() const { return m_iCityInterceptionDamage; }
+	void setCityInterception(int iOwner, int iCityID, int iDamage) { m_iInterceptingCityOwner = iOwner; m_iInterceptingCityID = iCityID; m_iCityInterceptionDamage = iDamage; }
+
 	CvPlot* getPlot() const;
 	void setPlot(CvPlot* plot);
 
@@ -349,6 +356,10 @@ public:
 	void setDamageMemberCount(int iDamageMemberCount);
 
 protected:
+	int			m_iInterceptingCityOwner;	//!< -1 if no city intercepted
+	int			m_iInterceptingCityID;
+	int			m_iCityInterceptionDamage;
+
 	CvUnit* 	m_pUnits[BATTLE_UNIT_COUNT];					//!< The units involved
 	CvCity* 	m_pCities[BATTLE_UNIT_COUNT];					//!< The cities involved
 
