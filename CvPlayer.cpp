@@ -4892,9 +4892,13 @@ void CvPlayer::doTurnPostDiplomacy()
 			GetEconomicAI()->DoTurn();
 			GetMilitaryAI()->DoTurn();
 			GetReligionAI()->DoTurn();
-			GetTradeAI()->DoTurn();
+
+			if (!isMinorCiv())
+			{
+				GetTradeAI()->DoTurn();
+				GetLeagueAI()->DoTurn();
+			}
 			GetCitySpecializationAI()->DoTurn();
-			GetLeagueAI()->DoTurn();
 		}
 
 		if(isMinorCiv())
@@ -5028,7 +5032,7 @@ void CvPlayer::doTurnPostDiplomacy()
 		}
 	}
 
-	if(!isBarbarian() && !isHuman())
+	if (!isBarbarian() && !isHuman() && !isMinorCiv())
 	{
 		AI_PERF_FORMAT("AI-perf.csv", ("DoPolicyAI, Turn %03d, %s", GC.getGame().getElapsedGameTurns(), getCivilizationShortDescription()) );
 		GetPlayerPolicies()->DoPolicyAI();
@@ -5055,7 +5059,9 @@ void CvPlayer::doTurnPostDiplomacy()
 
 	const int iGameTurn = kGame.getGameTurn();
 
-	GatherPerTurnReplayStats(iGameTurn);
+	//GatherPerTurnReplayStats(iGameTurn);
+	if(!isMinorCiv())
+		GatherPerTurnReplayStats(iGameTurn);
 
 	GC.GetEngineUserInterface()->setDirty(CityInfo_DIRTY_BIT, true);
 

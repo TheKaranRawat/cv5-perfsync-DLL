@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -8873,64 +8873,7 @@ void CvMinorCivAI::SetAlly(PlayerTypes eNewAlly)
 	DoUpdateAlliesResourceBonus(eNewAlly, eOldAlly);
 
 	// Declare war on Ally's enemies
-	if(eNewAlly != NO_PLAYER)
-	{
-		CvPlayerAI& kNewAlly = GET_PLAYER(eNewAlly);
-		CvTeam& kNewAllyTeam = GET_TEAM(kNewAlly.getTeam());
-		CvTeam& kOurTeam = GET_TEAM(GetPlayer()->getTeam());
-
-		TeamTypes eLoopTeam;
-		for(int iTeamLoop = 0; iTeamLoop < MAX_CIV_TEAMS; iTeamLoop++)
-		{
-			eLoopTeam = (TeamTypes) iTeamLoop;
-
-			if(!GET_TEAM(eLoopTeam).isAlive())
-				continue;
-
-#if defined(MOD_DIPLOMACY_CIV4_FEATURES)
-			//Cannot declare war on vassals or masters if one or more of them is an invalid war target (due to forced peace) - this prevents cascade wars
-			//Should be an extreme fringe case - only applies if new ally is unable to make war with a target
-			//C4DF NOTE: This bugfix is only available in Community Patch (in order to protect this DLL's integrity with the regular Civ V DLL).
-			//C4DF NOTE: Apologes in advance :(
-			//bool bCannotWar = false;
-			//if(MOD_DIPLOMACY_CIV4_FEATURES)
-			//{
-			//	PlayerTypes eLoopPlayer;
-			//	for(int iPlayerLoop = 0; iPlayerLoop < MAX_MAJOR_CIVS; iPlayerLoop++)
-			//	{
-			//		eLoopPlayer = (PlayerTypes) iPlayerLoop;
-
-			//		if(GET_PLAYER(eLoopPlayer).isAlive())
-			//		{
-			//			if(GET_TEAM(GET_PLAYER(eLoopPlayer).getTeam()).IsVassal(eLoopTeam))
-			//			{
-			//				if(!kNewAllyTeam.canDeclareWar(GET_PLAYER(eLoopPlayer).getTeam()))
-			//				{
-			//					bCannotWar = true;
-			//					break;
-			//				}
-			//			}
-			//			else if(GET_TEAM(eLoopTeam).IsVassal(GET_PLAYER(eLoopPlayer).getTeam()))
-			//			{
-			//				if(!kNewAllyTeam.canDeclareWar(eLoopTeam))
-			//				{
-			//					bCannotWar = true;
-			//					break;
-			//				}
-			//			}
-			//		}
-			//	}
-			//}
-#endif
-
-			if(kNewAllyTeam.isAtWar(eLoopTeam))
-#if defined(MOD_EVENTS_WAR_AND_PEACE)
-				kOurTeam.declareWar(eLoopTeam, false, GetPlayer()->GetID());
-#else
-				kOurTeam.declareWar(eLoopTeam);
-#endif
-		}
-	}
+	
 
 	DoTestEndWarsVSMinors(eOldAlly, eNewAlly);
 #if defined(MOD_GLOBAL_CS_NO_ALLIED_SKIRMISHES)
@@ -12740,34 +12683,14 @@ void CvMinorCivAI::DoNowPeaceWithTeam(TeamTypes eTeam)
 bool CvMinorCivAI::IsPeaceBlocked(TeamTypes eTeam) const
 {
 	// Permanent war?
-	if(IsPermanentWar(eTeam))
+	if (IsPermanentWar(eTeam))
 		return true;
 
-	// Allies with someone at war with this guy?
-	PlayerTypes eMajor;
-	for(int iMajorLoop = 0; iMajorLoop < MAX_MAJOR_CIVS; iMajorLoop++)
-	{
-		eMajor = (PlayerTypes) iMajorLoop;
-
-		// Major must be alive
-		if(!GET_PLAYER(eMajor).isAlive())
-			continue;
-
-		// Must be allies
-		if(!IsAllies(eMajor))
-			continue;
-
-		// Ally must be at war with this team
-		if(!GET_TEAM(GET_PLAYER(eMajor).getTeam()).isAtWar(eTeam))
-			continue;
-
-		return true;
-	}
-	
 #if defined(MOD_CONFIG_GAME_IN_XML)
 	int iLimit = GD_INT_GET(WAR_MINOR_MINIMUM_TURNS);
 
-	if (iLimit > 0) {
+	if (iLimit > 0)
+	{
 		int iTurns = m_pPlayer->GetDiplomacyAI()->GetTeamNumTurnsAtWar(eTeam);
 
 		if ((iTurns == 0 && GET_TEAM(m_pPlayer->getTeam()).isAtWar(eTeam)) || (iTurns != 0 && iTurns <= iLimit))

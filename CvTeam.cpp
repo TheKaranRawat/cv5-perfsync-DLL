@@ -1714,7 +1714,7 @@ void CvTeam::DoNowAtWarOrPeace(TeamTypes eTeam, bool bWar)
 				if(!GET_PLAYER(eMinor).isAlive())
 					continue;
 
-				if(GET_PLAYER(eMinor).GetMinorCivAI()->IsAllies(ePlayer))
+				if (false && GET_PLAYER(eMinor).GetMinorCivAI()->IsAllies(ePlayer))
 				{
 					// Don't declare war on self! (just in case)
 					if(GET_PLAYER(eMinor).getTeam() != eTeam)
