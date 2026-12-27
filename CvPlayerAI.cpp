@@ -104,7 +104,10 @@ void CvPlayerAI::AI_doTurnPre()
 		return;
 	}
 
-	AI_updateFoundValues();
+	// Refresh every 5 turns, with civs staggered; always refresh before the first city
+	if (getNumCities() == 0 || (GC.getGame().getGameTurn() + GetID()) % 5 == 0)
+		AI_updateFoundValues();
+	//AI_updateFoundValues();
 
 	AI_doResearch();
 	AI_considerAnnex();

@@ -553,7 +553,10 @@ void CvEconomicAI::DoTurn()
 	CRASH_CRUMB("EconomicAI::DoTurn", (int)m_pPlayer->GetID());
 	AI_PERF_FORMAT("AI-perf.csv", ("CvEconomicAI::DoTurn, Turn %03d, %s", GC.getGame().getElapsedGameTurns(), GetPlayer()->getCivilizationShortDescription()) );
 
-	UpdatePlots();
+	// UpdatePlots();
+	if (!m_pPlayer->isMinorCiv())
+		UpdatePlots();
+
 	LogMonitor();
 	LogCityMonitor();
 
