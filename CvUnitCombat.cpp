@@ -4056,6 +4056,11 @@ CvUnitCombat::ATTACK_RESULT CvUnitCombat::AttackNuclear(CvUnit& kAttacker, int i
 	CvUnitCombat::GenerateNuclearCombatInfo(kAttacker, *pPlot, &kCombatInfo);
 	CvAssertMsg(!kAttacker.isDelayedDeath(), "Trying to battle and the attacker is already dead!");
 	kAttacker.setMadeAttack(true);
+
+	// Using a nuke angers the whole world for a while
+	if (kAttacker.getOwner() < MAX_MAJOR_CIVS)
+		GET_PLAYER(kAttacker.getOwner()).GetDiplomacyAI()->StartNukeOutrage();
+
 	uint uiParentEventID = 0;
 	if(!bDoImmediate)
 	{

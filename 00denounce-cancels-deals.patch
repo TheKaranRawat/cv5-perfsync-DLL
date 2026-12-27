@@ -1,0 +1,80 @@
+diff --git a/CvDealClasses.cpp b/CvDealClasses.cpp
+index 1b2c98d..225203e 100644
+--- a/CvDealClasses.cpp
++++ b/CvDealClasses.cpp
+@@ -316,6 +316,13 @@ bool CvDeal::IsPossibleToTradeItem(PlayerTypes ePlayer, PlayerTypes eToPlayer, T
+ 	CvTeam* pFromTeam = &GET_TEAM(eFromTeam);
+ 	CvTeam* pToTeam = &GET_TEAM(eToTeam);
+ 
++	// Denouncement embargo: no new deals in either direction (peace talks still allowed)
++	if(eFromTeam != eToTeam && !pFromTeam->isAtWar(eToTeam))
++	{
++		if(pFromPlayer->GetDiplomacyAI()->IsDenouncedPlayer(eToPlayer) || pToPlayer->GetDiplomacyAI()->IsDenouncedPlayer(ePlayer))
++			return false;
++	}
++
+ 	CvDeal* pRenewDeal = pFromPlayer->GetDiplomacyAI()->GetDealToRenew();
+ 	if (!pRenewDeal)
+ 	{
+@@ -3579,7 +3586,7 @@ void CvGameDeals::DoCancelDealsBetweenTeams(TeamTypes eTeam1, TeamTypes eTeam2)
+ }
+ 
+ /// Deals between these two Players were interrupted (death)
+-void CvGameDeals::DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer)
++void CvGameDeals::DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, bool bKeepPeaceDeals)
+ {
+ 	DealList::iterator it;
+ 	DealList tempDeals;
+@@ -3597,9 +3604,23 @@ void CvGameDeals::DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTyp
+ 		m_CurrentDeals.clear();
+ 		for(it = tempDeals.begin(); it != tempDeals.end(); ++it)
+ 		{
++			// Peace deals survive a denouncement, otherwise denouncing would void the forced peace
++			bool bKeep = false;
++			if(bKeepPeaceDeals)
++			{
++				for(TradedItemList::iterator peaceIter = it->m_TradedItems.begin(); peaceIter != it->m_TradedItems.end(); ++peaceIter)
++				{
++					if(peaceIter->m_eItemType == TRADE_ITEM_PEACE_TREATY || peaceIter->m_eItemType == TRADE_ITEM_THIRD_PARTY_PEACE)
++					{
++						bKeep = true;
++						break;
++					}
++				}
++			}
++
+ 			// Players on this deal match?
+-			if(it->m_eFromPlayer == eFromPlayer && it->m_eToPlayer == eToPlayer ||
+-			        it->m_eFromPlayer == eToPlayer && it->m_eToPlayer == eFromPlayer)
++			if(!bKeep && (it->m_eFromPlayer == eFromPlayer && it->m_eToPlayer == eToPlayer ||
++			        it->m_eFromPlayer == eToPlayer && it->m_eToPlayer == eFromPlayer))
+ 			{
+ 				// Change final turn
+ 				it->m_iFinalTurn = GC.getGame().getGameTurn();
+diff --git a/CvDealClasses.h b/CvDealClasses.h
+index 06b0f1b..52e4d38 100644
+--- a/CvDealClasses.h
++++ b/CvDealClasses.h
+@@ -304,7 +304,7 @@ public:
+ 	void DestroyDeal(uint index);
+ 
+ 	void DoCancelDealsBetweenTeams(TeamTypes eTeam1, TeamTypes eTeam2);
+-	void DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer);
++	void DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, bool bKeepPeaceDeals = false);
+ 	void DoCancelAllDealsWithPlayer(PlayerTypes eCancelPlayer);
+ #if defined(MOD_AI_MP_DIPLOMACY)
+ 	void DoCancelAllProposedDealsWithPlayer(PlayerTypes eCancelPlayer, DiplomacyPlayerType eTargetPlayers);
+diff --git a/CvDiplomacyAI.cpp b/CvDiplomacyAI.cpp
+index 11e83f0..518270e 100644
+--- a/CvDiplomacyAI.cpp
++++ b/CvDiplomacyAI.cpp
+@@ -23503,6 +23503,9 @@ void CvDiplomacyAI::DoDenouncePlayer(PlayerTypes ePlayer)
+ 	// Denouncing also embargoes: end existing trade routes between the two (new ones are blocked in CvPlayer::IsAllowedToTradeWith)
+ 	GC.getGame().GetGameTrade()->ClearTradePlayerToPlayer(eMyPlayer, ePlayer);
+ 
++	// ...and scrap active deals between the two, except peace deals
++	GC.getGame().GetGameDeals()->DoCancelDealsBetweenPlayers(eMyPlayer, ePlayer, true);
++
+ 	// close both embassies
+ 	GET_TEAM(eMyTeam).CloseEmbassyAtTeam(eTheirTeam);
+ 	GET_TEAM(eTheirTeam).CloseEmbassyAtTeam(eMyTeam);

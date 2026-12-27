@@ -992,6 +992,7 @@ void CvDiplomacyAI::Reset()
 		m_paiNegativeArchaeologyPoints[iI] = 0;
 
 		m_paiNumTimesNuked[iI] = 0;
+		m_aiNukeLaunchTurns.clear();
 		m_paiNumTimesRobbedBy[iI] = 0;
 		m_paiNumTimesIntrigueSharedBy[iI] = 0;
 
@@ -1429,6 +1430,24 @@ void CvDiplomacyAI::Read(FDataStream& kStream)
 	ArrayWrapper<short> wrapm_paiNumTimesNuked(MAX_MAJOR_CIVS, m_paiNumTimesNuked);
 	kStream >> wrapm_paiNumTimesNuked;
 
+	m_aiNukeLaunchTurns.clear();
+	if (uiVersion >= 6)
+	{
+		int iNumLaunches = 0;
+		kStream >> iNumLaunches;
+		for (int i = 0; i < iNumLaunches; i++)
+		{
+			int iTurn = 0;
+			kStream >> iTurn;
+			m_aiNukeLaunchTurns.push_back(iTurn);
+		}
+	}
+	else if (uiVersion == 5)
+	{
+		short iOldTimer = 0; // read and discard the old countdown
+		kStream >> iOldTimer;
+	}
+
 	ArrayWrapper<short> wrapm_paiNumTimesRobbedBy(MAX_MAJOR_CIVS, m_paiNumTimesRobbedBy);
 	kStream >> wrapm_paiNumTimesRobbedBy;
 
@@ -1760,7 +1779,7 @@ void CvDiplomacyAI::Read(FDataStream& kStream)
 void CvDiplomacyAI::Write(FDataStream& kStream) const
 {
 	// Current version number
-	uint uiVersion = 4;
+	uint uiVersion = 6;
 	kStream << uiVersion;
 	MOD_SERIALIZE_INIT_WRITE(kStream);
 
@@ -1869,6 +1888,11 @@ void CvDiplomacyAI::Write(FDataStream& kStream) const
 	kStream << ArrayWrapper<short>(MAX_MAJOR_CIVS, m_paiNegativeArchaeologyPoints);
 
 	kStream << ArrayWrapper<short>(MAX_MAJOR_CIVS, m_paiNumTimesNuked);
+	kStream << (int)m_aiNukeLaunchTurns.size();
+	for (uint ui = 0; ui < m_aiNukeLaunchTurns.size(); ui++)
+	{
+		kStream << m_aiNukeLaunchTurns[ui];
+	}
 	kStream << ArrayWrapper<short>(MAX_MAJOR_CIVS, m_paiNumTimesRobbedBy);
 	kStream << ArrayWrapper<short>(MAX_MAJOR_CIVS, m_paiNumTimesIntrigueSharedBy);
 
@@ -2791,7 +2815,7 @@ int CvDiplomacyAI::GetMajorCivOpinionWeight(PlayerTypes ePlayer)
 	iOpinionWeight += GetCommonFoeScore(ePlayer);
 	iOpinionWeight += GetRecentAssistScore(ePlayer);
 
-	iOpinionWeight += GetNukedByScore(ePlayer);
+	iOpinionWeight += GetNukeOutrageScore(ePlayer);
 	iOpinionWeight += GetCapitalCapturedByScore(ePlayer);
 
 	iOpinionWeight += GetGaveAssistanceToScore(ePlayer);
@@ -26214,6 +26238,32 @@ int CvDiplomacyAI::GetNukedByScore(PlayerTypes ePlayer)
 	if(IsNukedBy(ePlayer))
 		iOpinionWeight += /*100*/ GC.getOPINION_WEIGHT_NUKED_MAX();
 	return iOpinionWeight;
+}
+
+// World outrage after a player uses a nuke
+static const int NUKE_OUTRAGE_TURNS = 100;
+static const int NUKE_OUTRAGE_OPINION_WEIGHT = 100; // per nuke; positive = they like us less
+
+void CvDiplomacyAI::StartNukeOutrage()
+{
+	m_aiNukeLaunchTurns.push_back(GC.getGame().getGameTurn());
+}
+
+int CvDiplomacyAI::GetNukeOutrageScore(PlayerTypes ePlayer)
+{
+	if (GET_PLAYER(ePlayer).getTeam() == GetPlayer()->getTeam())
+		return 0;
+
+	const std::vector<int>& aiTurns = GET_PLAYER(ePlayer).GetDiplomacyAI()->m_aiNukeLaunchTurns;
+	const int iCurrentTurn = GC.getGame().getGameTurn();
+
+	int iScore = 0;
+	for (uint ui = 0; ui < aiTurns.size(); ui++)
+	{
+		if (iCurrentTurn - aiTurns[ui] < NUKE_OUTRAGE_TURNS)
+			iScore += NUKE_OUTRAGE_OPINION_WEIGHT;
+	}
+	return iScore;
 }
 
 int CvDiplomacyAI::GetCapitalCapturedByScore(PlayerTypes ePlayer)

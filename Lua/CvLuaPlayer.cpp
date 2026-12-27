@@ -11249,12 +11249,12 @@ int CvLuaPlayer::lGetOpinionTable(lua_State* L)
 		aOpinions.push_back(kOpinion);
 	}
 
-	iValue = pDiploAI->GetNukedByScore(eWithPlayer);
+	iValue = pDiploAI->GetNukeOutrageScore(eWithPlayer);
 	if (iValue != 0)
 	{
 		Opinion kOpinion;
 		kOpinion.m_iValue = iValue;
-		kOpinion.m_str = Localization::Lookup("TXT_KEY_DIPLO_NUKED");
+		kOpinion.m_str = Localization::Lookup("The world is outraged by your use of nuclear weapons.");
 		aOpinions.push_back(kOpinion);
 	}
 

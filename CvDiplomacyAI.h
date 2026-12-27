@@ -1177,6 +1177,8 @@ public:
 	int GetCommonFoeScore(PlayerTypes ePlayer);
 	int GetRecentAssistScore(PlayerTypes ePlayer);
 	int GetNukedByScore(PlayerTypes ePlayer);
+	int GetNukeOutrageScore(PlayerTypes ePlayer);
+	void StartNukeOutrage();
 	int GetCapitalCapturedByScore(PlayerTypes ePlayer);
 	int GetGaveAssistanceToScore(PlayerTypes ePlayer);
 	int GetPaidTributeToScore(PlayerTypes ePlayer);
@@ -1698,6 +1700,7 @@ private:
 	short* m_paiNegativeReligiousConversionPoints;
 	short* m_paiNegativeArchaeologyPoints;
 
+	std::vector<int> m_aiNukeLaunchTurns; // game turn of each nuke we launched
 	short* m_paiNumTimesNuked;
 	short* m_paiNumTimesRobbedBy;
 	short* m_paiNumTimesIntrigueSharedBy;
