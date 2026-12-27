@@ -12640,6 +12640,26 @@ void CvCity::GetBuyablePlotList(std::vector<int>& aiPlotList)
 					// move towards unclaimed NW
 					iInfluenceCost += bUnownedNaturalWonderAdjacentCount ? -1 : 0;
 
+					// The AI can't claim a disconnected plot that touches another civ's borders
+					if (!GET_PLAYER(getOwner()).isHuman())
+					{
+						bool bTouchesUs = false;
+						bool bTouchesOthers = false;
+						for (iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; iDirectionLoop++)
+						{
+							CvPlot* pAdjacentPlot = plotDirection(pLoopPlot->getX(), pLoopPlot->getY(), (DirectionTypes) iDirectionLoop);
+							if (pAdjacentPlot == NULL || pAdjacentPlot->getOwner() == NO_PLAYER)
+								continue;
+
+							if (pAdjacentPlot->getOwner() == getOwner())
+								bTouchesUs = true;
+							else
+								bTouchesOthers = true;
+						}
+						if (bTouchesOthers && !bTouchesUs)
+							continue;
+					}
+
 					// Plots not adjacent to another Plot acquired by this City are pretty much impossible to get
 					bFoundAdjacentOwnedByCity = false;
 					for (iDirectionLoop = 0; iDirectionLoop < NUM_DIRECTION_TYPES; iDirectionLoop++)
