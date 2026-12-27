@@ -304,7 +304,7 @@ public:
 	void DestroyDeal(uint index);
 
 	void DoCancelDealsBetweenTeams(TeamTypes eTeam1, TeamTypes eTeam2);
-	void DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer);
+	void DoCancelDealsBetweenPlayers(PlayerTypes eFromPlayer, PlayerTypes eToPlayer, bool bKeepPeaceDeals = false);
 	void DoCancelAllDealsWithPlayer(PlayerTypes eCancelPlayer);
 #if defined(MOD_AI_MP_DIPLOMACY)
 	void DoCancelAllProposedDealsWithPlayer(PlayerTypes eCancelPlayer, DiplomacyPlayerType eTargetPlayers);
