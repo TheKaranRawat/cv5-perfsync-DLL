@@ -1,0 +1,38 @@
+diff --git a/CvReligionClasses.cpp b/CvReligionClasses.cpp
+index 2e44373..2a2112c 100644
+--- a/CvReligionClasses.cpp
++++ b/CvReligionClasses.cpp
+@@ -1682,31 +1682,14 @@ bool CvGameReligions::IsInSomeReligion(BeliefTypes eBelief, PlayerTypes ePlayer)
+ bool CvGameReligions::IsInSomeReligion(BeliefTypes eBelief) const
+ #endif
+ {
+-#if defined(MOD_TRAITS_ANY_BELIEF)
+-	bool bAnyBelief = (ePlayer == NO_PLAYER) ? false : GET_PLAYER(ePlayer).GetPlayerTraits()->IsAnyBelief();
+-#endif
+ 
+ 	ReligionList::const_iterator it;
+ 	for(it = m_CurrentReligions.begin(); it != m_CurrentReligions.end(); it++)
+ 	{
+ 
+-		if(it->m_Beliefs.HasBelief(eBelief))
++		// Beliefs aren't exclusive: a belief only counts as taken if it's already in your own religion or pantheon
++		if(it->m_eFounder == ePlayer && it->m_Beliefs.HasBelief(eBelief))
+ 		{
+-#if defined(MOD_TRAITS_ANY_BELIEF)
+-			if (MOD_TRAITS_ANY_BELIEF) {
+-				if (it->m_eFounder == ePlayer) {
+-					// If it's in my religion I definitely can't have it again
+-					return true;
+-				} else if (bAnyBelief) {
+-					// In the religion of someone else, but I can have any belief, so I can have it as well
+-					continue;
+-				} else if (GET_PLAYER(it->m_eFounder).GetPlayerTraits()->IsAnyBelief()) {
+-					// In a religion of someone who can have any belief, so I can have it as well
+-					continue;
+-				}
+-			}
+-#endif
+-
+ 			return true;
+ 		}
+ 	}
