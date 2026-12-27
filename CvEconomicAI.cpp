@@ -559,7 +559,8 @@ void CvEconomicAI::DoTurn()
 
 	// Functions that need to run before we look at strategies
 	DoReconState();
-	DoAntiquitySites();
+	// DoAntiquitySites(); // archaeology sites are built automatically in this mod
+	// DoAntiquitySites();
 
 	int iStrategiesLoop = 0;
 
