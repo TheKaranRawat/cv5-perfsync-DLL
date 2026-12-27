@@ -21052,7 +21052,9 @@ void CvPlayer::UpdateResourcesSiphoned()
 //	--------------------------------------------------------------------------------
 /// Are we over our resource limit? If so, give out a notification
 void CvPlayer::DoTestOverResourceNotification(ResourceTypes eIndex)
-{
+{	
+	return; // over-resource notification disabled
+	
 	if(getNumResourceAvailable(eIndex, true) < 0)
 	{
 		const CvResourceInfo* pkResourceInfo = GC.getResourceInfo(eIndex);
