@@ -929,7 +929,7 @@ void CvGameReligions::FoundPantheon(PlayerTypes ePlayer, BeliefTypes eBelief)
 
 #if defined(MOD_EVENTS_FOUND_RELIGION)
 	if (MOD_EVENTS_FOUND_RELIGION) {
-		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PantheonFounded, ePlayer, GET_PLAYER(ePlayer).getCapitalCity()->GetID(), RELIGION_PANTHEON, eBelief);
+		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PantheonFounded, ePlayer, (kPlayer.getCapitalCity() ? kPlayer.getCapitalCity()->GetID() : -1), RELIGION_PANTHEON, eBelief);
 	} else {
 #endif
 		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
@@ -937,7 +937,7 @@ void CvGameReligions::FoundPantheon(PlayerTypes ePlayer, BeliefTypes eBelief)
 		{
 			CvLuaArgsHandle args;
 			args->Push(ePlayer);
-			args->Push(GET_PLAYER(ePlayer).getCapitalCity()->GetID());
+			args->Push(kPlayer.getCapitalCity() ? kPlayer.getCapitalCity()->GetID() : -1);
 			args->Push(RELIGION_PANTHEON);
 			args->Push(eBelief);
 

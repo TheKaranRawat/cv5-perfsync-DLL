@@ -1,0 +1,46 @@
+diff --git a/CvDllNetMessageHandler.cpp b/CvDllNetMessageHandler.cpp
+index 237d740..10fb1b6 100644
+--- a/CvDllNetMessageHandler.cpp
++++ b/CvDllNetMessageHandler.cpp
+@@ -344,7 +344,8 @@ void CvDllNetMessageHandler::ResponseFoundReligion(PlayerTypes ePlayer, Religion
+ 	CvGame& kGame(GC.getGame());
+ 	CvGameReligions* pkGameReligions(kGame.GetGameReligions());
+ 
+-	CvCity* pkCity = GC.getMap().plot(iCityX, iCityY)->getPlotCity();
++	CvPlot* pkPlot = GC.getMap().plot(iCityX, iCityY);
++	CvCity* pkCity = pkPlot ? pkPlot->getPlotCity() : NULL;
+ 	if(pkCity && ePlayer != NO_PLAYER)
+ 	{
+ 		CvGameReligions::FOUNDING_RESULT eResult = pkGameReligions->CanFoundReligion(ePlayer, eReligion, szCustomName, eBelief1, eBelief2, eBelief3, eBelief4, pkCity);
+@@ -387,7 +388,8 @@ void CvDllNetMessageHandler::ResponseEnhanceReligion(PlayerTypes ePlayer, Religi
+ 	{
+ 		CvGameReligions::NotifyPlayer(ePlayer, eResult);
+ 		// We don't want them to lose the opportunity to enhance the religion, and the Great Prophet is already gone so just repost the notification
+-		CvCity* pkCity = GC.getMap().plot(iCityX, iCityY)->getPlotCity();
++		CvPlot* pkPlot = GC.getMap().plot(iCityX, iCityY);
++		CvCity* pkCity = pkPlot ? pkPlot->getPlotCity() : NULL;
+ 		CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
+ 		if(kPlayer.isHuman() && eResult != CvGameReligions::FOUNDING_NO_RELIGIONS_AVAILABLE && pkCity)
+ 		{
+diff --git a/CvReligionClasses.cpp b/CvReligionClasses.cpp
+index 906d6d2..7a09426 100644
+--- a/CvReligionClasses.cpp
++++ b/CvReligionClasses.cpp
+@@ -929,7 +929,7 @@ void CvGameReligions::FoundPantheon(PlayerTypes ePlayer, BeliefTypes eBelief)
+ 
+ #if defined(MOD_EVENTS_FOUND_RELIGION)
+ 	if (MOD_EVENTS_FOUND_RELIGION) {
+-		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PantheonFounded, ePlayer, GET_PLAYER(ePlayer).getCapitalCity()->GetID(), RELIGION_PANTHEON, eBelief);
++		GAMEEVENTINVOKE_HOOK(GAMEEVENT_PantheonFounded, ePlayer, (kPlayer.getCapitalCity() ? kPlayer.getCapitalCity()->GetID() : -1), RELIGION_PANTHEON, eBelief);
+ 	} else {
+ #endif
+ 		ICvEngineScriptSystem1* pkScriptSystem = gDLL->GetScriptSystem();
+@@ -937,7 +937,7 @@ void CvGameReligions::FoundPantheon(PlayerTypes ePlayer, BeliefTypes eBelief)
+ 		{
+ 			CvLuaArgsHandle args;
+ 			args->Push(ePlayer);
+-			args->Push(GET_PLAYER(ePlayer).getCapitalCity()->GetID());
++			args->Push(kPlayer.getCapitalCity() ? kPlayer.getCapitalCity()->GetID() : -1);
+ 			args->Push(RELIGION_PANTHEON);
+ 			args->Push(eBelief);
+ 

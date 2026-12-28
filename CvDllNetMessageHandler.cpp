@@ -344,7 +344,8 @@ void CvDllNetMessageHandler::ResponseFoundReligion(PlayerTypes ePlayer, Religion
 	CvGame& kGame(GC.getGame());
 	CvGameReligions* pkGameReligions(kGame.GetGameReligions());
 
-	CvCity* pkCity = GC.getMap().plot(iCityX, iCityY)->getPlotCity();
+	CvPlot* pkPlot = GC.getMap().plot(iCityX, iCityY);
+	CvCity* pkCity = pkPlot ? pkPlot->getPlotCity() : NULL;
 	if(pkCity && ePlayer != NO_PLAYER)
 	{
 		CvGameReligions::FOUNDING_RESULT eResult = pkGameReligions->CanFoundReligion(ePlayer, eReligion, szCustomName, eBelief1, eBelief2, eBelief3, eBelief4, pkCity);
@@ -387,7 +388,8 @@ void CvDllNetMessageHandler::ResponseEnhanceReligion(PlayerTypes ePlayer, Religi
 	{
 		CvGameReligions::NotifyPlayer(ePlayer, eResult);
 		// We don't want them to lose the opportunity to enhance the religion, and the Great Prophet is already gone so just repost the notification
-		CvCity* pkCity = GC.getMap().plot(iCityX, iCityY)->getPlotCity();
+		CvPlot* pkPlot = GC.getMap().plot(iCityX, iCityY);
+		CvCity* pkCity = pkPlot ? pkPlot->getPlotCity() : NULL;
 		CvPlayerAI& kPlayer = GET_PLAYER(ePlayer);
 		if(kPlayer.isHuman() && eResult != CvGameReligions::FOUNDING_NO_RELIGIONS_AVAILABLE && pkCity)
 		{
