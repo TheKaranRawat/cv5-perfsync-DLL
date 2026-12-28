@@ -261,8 +261,11 @@ namespace
 		return _strnicmp(name.c_str(), "CvGameCore", 10) == 0 && EndsWith(name, ".dll");
 	}
 
-	// Mirrors the DLL's folder (scripts, pdb, subfolders) into the pack root
-	void CopyDllFolder(const Str &from, const Str &to, bool top, CopyState &st)
+	void CopyTree(const Str &from, const Str &to, CopyState &st);
+
+	// Puts the DLL's folder (DLL, scripts, pdb, subfolders) in the pack root instead of Mods\.
+	// The source mod in MODS is left as it is.
+	void MoveDllFolder(const Str &from, const Str &to, const Str &modsDst, bool top, CopyState &st)
 	{
 		std::vector<Entry> v = List(from);
 		for (size_t i = 0; i < v.size(); ++i)
@@ -277,11 +280,20 @@ namespace
 			{
 				// never merge into the pack's own folders
 				if (top && (!_stricmp(n, "UI") || !_stricmp(n, "Override") || !_stricmp(n, "Mods")))
+				{
+					MakeDir(modsDst + "\\" + name); // these stay under Mods\ as before
+					CopyTree(src, modsDst + "\\" + name, st);
 					continue;
+				}
 				MakeDir(dst);
-				CopyDllFolder(src, dst, false, st);
+				MoveDllFolder(src, dst, modsDst + "\\" + name, false, st);
 			}
-			else if (!IsGameDll(name) && !EndsWith(name, ".civ5pkg")) // the DLL is copied by CopyTree
+			else if (IsGameDll(name))
+			{
+				if (!Copy(src, PackPath("CvGameCore_Expansion2.dll")))
+					++st.failed;
+			}
+			else if (!EndsWith(name, ".civ5pkg"))
 			{
 				if (!Copy(src, dst))
 					++st.failed;
@@ -297,7 +309,10 @@ namespace
 			if (!v[i].isDir && IsGameDll(v[i].name))
 				hasDll = true;
 		if (hasDll)
-			CopyDllFolder(from, GamePath(PACK), true, st);
+		{
+			MoveDllFolder(from, GamePath(PACK), to, true, st);
+			return;
+		}
 
 		for (size_t i = 0; i < v.size(); ++i)
 		{
@@ -310,15 +325,6 @@ namespace
 			{
 				MakeDir(dst);
 				CopyTree(src, dst, st);
-				continue;
-			}
-			if (hasDll && EndsWith(name, ".pdb"))
-				continue; // already in the root, too big to duplicate
-			// A gameplay DLL belongs in the pack root
-			if (IsGameDll(name))
-			{
-				if (!Copy(src, PackPath("CvGameCore_Expansion2.dll")))
-					++st.failed;
 				continue;
 			}
 			// Full UI overrides also go in UI\ (last mod wins)
@@ -386,6 +392,18 @@ namespace
 		return WriteText(path, ("\nContextPtr:LoadNewContext(\"" + addin + "\")").c_str(), false);
 	}
 
+	// Removes one file from the finished pack; rel is relative to MP_MODSPACK
+	bool DeletePackFile(const Str &rel)
+	{
+		if (rel.empty() || rel.find("..") != Str::npos)
+			return false;
+		Str path = PackPath(rel);
+		SetFileAttributesA(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+		bool ok = DeleteFileA(path.c_str()) != 0;
+		Log((ok ? "Deleted " : "Could not delete ") + rel);
+		return ok;
+	}
+
 	// Lua bindings (called as Game.X(...), so arguments start at 1)
 	Str Arg(lua_State *L, int i)
 	{
@@ -400,6 +418,11 @@ namespace
 	int lCreateMPMP(lua_State *L)
 	{
 		lua_pushboolean(L, CreatePack());
+		return 1;
+	}
+	int lDeleteFileMPMP(lua_State *L)
+	{
+		lua_pushboolean(L, DeletePackFile(Arg(L, 1)));
 		return 1;
 	}
 	int lWriteMPMP(lua_State *L)
@@ -431,5 +454,6 @@ void MPMP::RegisterLua(lua_State *L)
 	MPMP_METHOD(WriteMPMP);
 	MPMP_METHOD(CopyModDataToMPMP);
 	MPMP_METHOD(AddUIAddinToMPMP);
+	MPMP_METHOD(DeleteFileMPMP);
 #undef MPMP_METHOD
 }
