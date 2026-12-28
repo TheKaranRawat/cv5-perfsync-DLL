@@ -1,0 +1,208 @@
+diff --git a/CvReligionClasses.cpp b/CvReligionClasses.cpp
+index 2a2112c..b9bb957 100644
+--- a/CvReligionClasses.cpp
++++ b/CvReligionClasses.cpp
+@@ -1089,6 +1089,16 @@ void CvGameReligions::FoundReligion(PlayerTypes ePlayer, ReligionTypes eReligion
+ 	}
+ #endif
+ 
++	// Convert all of the founder's other cities
++	int iCityLoop;
++	for(CvCity* pLoopCity = kPlayer.firstCity(&iCityLoop); pLoopCity != NULL; pLoopCity = kPlayer.nextCity(&iCityLoop))
++	{
++		if(pLoopCity != pkHolyCity)
++		{
++			pLoopCity->GetCityReligions()->ConvertOnFounding(kReligion.m_eReligion);
++		}
++	}
++
+ 	// Update game systems
+ 	kPlayer.UpdateReligion();
+ 	kPlayer.GetReligions()->SetFoundingReligion(false);
+@@ -3912,80 +3922,57 @@ void CvCityReligions::DoReligionFounded(ReligionTypes eReligion)
+ 	RecomputeFollowers(FOLLOWER_CHANGE_RELIGION_FOUNDED, eOldMajorityReligion);
+ }
+ 
+-/// Prophet spread is very powerful: eliminates all existing religions and adds to his
+-void CvCityReligions::AddProphetSpread(ReligionTypes eReligion, int iPressure, PlayerTypes eResponsiblePlayer)
++/// Fully convert one of the founder's other cities
++void CvCityReligions::ConvertOnFounding(ReligionTypes eReligion)
+ {
+-	int iAtheismPressure = 0;
+-	int iReligionPressure = 0;
+-	int iPressureRetained = 0;
+ 	ReligionTypes eOldMajorityReligion = GetReligiousMajority();
+-	ReligionTypes eHolyCityReligion = NO_RELIGION;
+-	ReligionTypes ePressureRetainedReligion = NO_RELIGION;
+-	bool bProphetsReligionFoundedHere = false;
+ 
++	// Zero out rather than erase, so a captured holy city keeps its status
+ 	ReligionInCityList::iterator it;
+ 	for(it = m_ReligionStatus.begin(); it != m_ReligionStatus.end(); it++)
+ 	{
+-		if (it->m_eReligion == NO_RELIGION)
+-		{
+-			iAtheismPressure = it->m_iPressure;
+-		}
+-		else if (eReligion == it->m_eReligion)
+-		{
+-			iReligionPressure = it->m_iPressure;
+-			if (it->m_bFoundedHere)
+-			{
+-				bProphetsReligionFoundedHere = true;
+-			}
+-		}
+-		else if (it->m_bFoundedHere)
+-		{
+-			eHolyCityReligion = it->m_eReligion;
+-		}
+-
+-		if (it->m_eReligion > RELIGION_PANTHEON &&  it->m_eReligion != eReligion)
+-		{
+-			const CvReligion *pReligion = GC.getGame().GetGameReligions()->GetReligion(it->m_eReligion, NO_PLAYER);
+-			int iPressureRetention = pReligion->m_Beliefs.GetInquisitorPressureRetention();  // Normally 0
+-			if (iPressureRetention > 0)
+-			{
+-				ePressureRetainedReligion = it->m_eReligion;
+-				iPressureRetained = it->m_iPressure * iPressureRetention / 100;
+-			}
+-		}
++		it->m_iPressure = 0;
+ 	}
+ 
+-	// Clear list
+-	m_ReligionStatus.clear();
++	int iPressure = GC.getRELIGION_INITIAL_FOUNDING_CITY_PRESSURE() * m_pCity->getPopulation();
++	m_ReligionStatus.push_back(CvReligionInCity(eReligion, false, 0, iPressure));
++
++	RecomputeFollowers(FOLLOWER_CHANGE_RELIGION_FOUNDED, eOldMajorityReligion, m_pCity->getOwner());
++}
+ 
+-	// Add atheists and this back in
+-	CvReligionInCity atheism(NO_RELIGION, false/*bFoundedHere*/, 0, iAtheismPressure);
+-	m_ReligionStatus.push_back(atheism);
+-	CvReligionInCity prophetReligion(eReligion, bProphetsReligionFoundedHere, 0, iReligionPressure + iPressure);
+-	m_ReligionStatus.push_back(prophetReligion);
++/// Great Prophet: raise this religion to (at most) 50% of the city, leaving everyone else's pressure alone
++static void ApplyHalfConversion(ReligionInCityList& kList, ReligionTypes eReligion, int iPopulation)
++{
++	const int iPercent = 50;
++	int iTarget = iPopulation * iPercent / 100;  // rounds down
+ 
+-	// Reestablish Holy City religion
+-	if (eHolyCityReligion != NO_RELIGION && !bProphetsReligionFoundedHere)
++	__int64 iOtherPressure = 0;
++	ReligionInCityList::iterator itOurs = kList.end();
++	ReligionInCityList::iterator it;
++	for(it = kList.begin(); it != kList.end(); it++)
+ 	{
+-		if (eHolyCityReligion == ePressureRetainedReligion)
+-		{
+-			CvReligionInCity holyCityReligion(eHolyCityReligion, true/*bFoundedHere*/, 0, iPressureRetained);
+-			m_ReligionStatus.push_back(holyCityReligion);			
+-		}
++		if(it->m_eReligion == eReligion)
++			itOurs = it;
+ 		else
+-		{
+-			CvReligionInCity holyCityReligion(eHolyCityReligion, true/*bFoundedHere*/, 0, 0);
+-			m_ReligionStatus.push_back(holyCityReligion);
+-		}
++			iOtherPressure += it->m_iPressure;
+ 	}
+ 
+-	// Reestablish pressure-retained religion (if wasn't Holy City religion)
+-	if (ePressureRetainedReligion != NO_RELIGION && eHolyCityReligion != ePressureRetainedReligion)
+-	{
+-		CvReligionInCity pressureRetainedReligion(ePressureRetainedReligion, false/*bFoundedHere*/, 0, iPressureRetained);
+-		m_ReligionStatus.push_back(pressureRetainedReligion);
+-	}
++	if(iTarget <= 0 || iTarget >= iPopulation)
++		return;
++
++	int iNewPressure = (int)(iOtherPressure * iTarget / (iPopulation - iTarget));
++
++	if(itOurs == kList.end())
++		kList.push_back(CvReligionInCity(eReligion, false, 0, iNewPressure));
++	else if(itOurs->m_iPressure < iNewPressure)  // never weaken an existing majority
++		itOurs->m_iPressure = iNewPressure;
++}
+ 
++/// Prophet spread converts up to half of the city
++void CvCityReligions::AddProphetSpread(ReligionTypes eReligion, int /*iPressure*/, PlayerTypes eResponsiblePlayer)
++{
++	ReligionTypes eOldMajorityReligion = GetReligiousMajority();
++	ApplyHalfConversion(m_ReligionStatus, eReligion, m_pCity->getPopulation());
+ 	RecomputeFollowers(FOLLOWER_CHANGE_PROPHET, eOldMajorityReligion, eResponsiblePlayer);
+ }
+ 
+@@ -4034,55 +4021,10 @@ void CvCityReligions::AddReligiousPressure(CvReligiousFollowChangeReason eReason
+ }
+ 
+ /// Simulate prophet spread
+-void CvCityReligions::SimulateProphetSpread(ReligionTypes eReligion, int iPressure)
++void CvCityReligions::SimulateProphetSpread(ReligionTypes eReligion, int /*iPressure*/)
+ {
+-	int iAtheismPressure = 0;
+-	int iReligionPressure = 0;
+-	int iPressureRetained = 0;
+-	ReligionTypes ePressureRetainedReligion = NO_RELIGION;
+-
+ 	CopyToSimulatedStatus();
+-
+-	ReligionInCityList::iterator it;
+-	for(it = m_SimulatedStatus.begin(); it != m_SimulatedStatus.end(); it++)
+-	{
+-		if(it->m_eReligion == NO_RELIGION)
+-		{
+-			iAtheismPressure = it->m_iPressure;
+-		}
+-		else if(eReligion == it->m_eReligion)
+-		{
+-			iReligionPressure = it->m_iPressure;
+-		}
+-
+-		if (it->m_eReligion > RELIGION_PANTHEON && eReligion != it->m_eReligion)
+-		{
+-			const CvReligion *pReligion = GC.getGame().GetGameReligions()->GetReligion(it->m_eReligion, NO_PLAYER);
+-			int iPressureRetention = pReligion->m_Beliefs.GetInquisitorPressureRetention();  // Normally 0
+-			if (iPressureRetention > 0)
+-			{
+-				ePressureRetainedReligion = it->m_eReligion;
+-				iPressureRetained = it->m_iPressure * iPressureRetention / 100;
+-			}
+-		}
+-	}
+-
+-	// Clear list
+-	m_SimulatedStatus.clear();
+-
+-	// Add atheists and this back in
+-	CvReligionInCity atheism(NO_RELIGION, false, 0, iAtheismPressure);
+-	m_SimulatedStatus.push_back(atheism);
+-	CvReligionInCity prophetReligion(eReligion, false, 0, iReligionPressure + iPressure);
+-	m_SimulatedStatus.push_back(prophetReligion);
+-
+-	if (ePressureRetainedReligion != NO_RELIGION)
+-	{
+-		CvReligionInCity pressureRetainedReligion(ePressureRetainedReligion, false, 0, iPressureRetained);
+-		m_SimulatedStatus.push_back(pressureRetainedReligion);
+-
+-	}
+-
++	ApplyHalfConversion(m_SimulatedStatus, eReligion, m_pCity->getPopulation());
+ 	SimulateFollowers();
+ }
+ 
+diff --git a/CvReligionClasses.h b/CvReligionClasses.h
+index 4d5da58..affd516 100644
+--- a/CvReligionClasses.h
++++ b/CvReligionClasses.h
+@@ -444,6 +444,7 @@ public:
+ 	// Routines to update religious status of citizens
+ 	void DoPopulationChange(int iChange);
+ 	void DoReligionFounded(ReligionTypes eReligion);
++	void ConvertOnFounding(ReligionTypes eReligion);
+ 	void AddProphetSpread(ReligionTypes eReligion, int iPressure, PlayerTypes eResponsiblePlayer);
+ 	void AddReligiousPressure(CvReligiousFollowChangeReason eReason, ReligionTypes eReligion, int iPressure, PlayerTypes eResponsiblePlayer=NO_PLAYER);
+ 	void SimulateProphetSpread(ReligionTypes eReligion, int iPressure);

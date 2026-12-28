@@ -444,6 +444,7 @@ public:
 	// Routines to update religious status of citizens
 	void DoPopulationChange(int iChange);
 	void DoReligionFounded(ReligionTypes eReligion);
+	void ConvertOnFounding(ReligionTypes eReligion);
 	void AddProphetSpread(ReligionTypes eReligion, int iPressure, PlayerTypes eResponsiblePlayer);
 	void AddReligiousPressure(CvReligiousFollowChangeReason eReason, ReligionTypes eReligion, int iPressure, PlayerTypes eResponsiblePlayer=NO_PLAYER);
 	void SimulateProphetSpread(ReligionTypes eReligion, int iPressure);
