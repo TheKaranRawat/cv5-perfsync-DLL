@@ -1278,26 +1278,13 @@ CvGameReligions::FOUNDING_RESULT CvGameReligions::CanFoundReligion(PlayerTypes e
 	}
 
 	// Now see if there are any conflicts.
-	for(ReligionList::const_iterator it = m_CurrentReligions.begin(); it != m_CurrentReligions.end(); it++)
+	// Now see if there are any conflicts. Beliefs can be shared; religions themselves can't.
+	for (ReligionList::const_iterator it = m_CurrentReligions.begin(); it != m_CurrentReligions.end(); it++)
 	{
-		if ((*it).m_eFounder != ePlayer)	// Only check other player's religions
+		if ((*it).m_eFounder != ePlayer) // Only check other player's religions
 		{
-			if(kReligion.m_eReligion == (*it).m_eReligion)
+			if (kReligion.m_eReligion == (*it).m_eReligion)
 				return FOUNDING_RELIGION_IN_USE;
-
-			for(int iSrcBelief = (*it).m_Beliefs.GetNumBeliefs(); iSrcBelief--;)
-			{
-				BeliefTypes eSrcBelief = (*it).m_Beliefs.GetBelief(iSrcBelief);
-				if(eSrcBelief != NO_BELIEF)
-				{
-					for(int iDestBelief = kReligion.m_Beliefs.GetNumBeliefs(); iDestBelief--;)
-					{
-						BeliefTypes eDestBelief = kReligion.m_Beliefs.GetBelief(iDestBelief);
-						if(eDestBelief != NO_BELIEF && eDestBelief == eSrcBelief)
-							return FOUNDING_BELIEF_IN_USE;
-					}
-				}
-			}
 		}
 	}
 

@@ -2315,7 +2315,7 @@ int CvLuaGame::lGetAvailablePantheonBeliefs(lua_State* L)
 int CvLuaGame::lGetAvailableFounderBeliefs(lua_State* L)
 {
 #if defined(MOD_EVENTS_ACQUIRE_BELIEFS)
-	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, NO_PLAYER);
+	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, GC.getGame().getActivePlayer());
 	ReligionTypes eReligion = (ReligionTypes)luaL_optint(L, 2, NO_RELIGION);
 #endif
 
@@ -2342,7 +2342,7 @@ int CvLuaGame::lGetAvailableFounderBeliefs(lua_State* L)
 int CvLuaGame::lGetAvailableFollowerBeliefs(lua_State* L)
 {
 #if defined(MOD_EVENTS_ACQUIRE_BELIEFS)
-	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, NO_PLAYER);
+	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, GC.getGame().getActivePlayer());
 	ReligionTypes eReligion = (ReligionTypes)luaL_optint(L, 2, NO_RELIGION);
 #endif
 
@@ -2369,7 +2369,7 @@ int CvLuaGame::lGetAvailableFollowerBeliefs(lua_State* L)
 int CvLuaGame::lGetAvailableEnhancerBeliefs(lua_State* L)
 {
 #if defined(MOD_EVENTS_ACQUIRE_BELIEFS)
-	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, NO_PLAYER);
+	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, GC.getGame().getActivePlayer());
 	ReligionTypes eReligion = (ReligionTypes)luaL_optint(L, 2, NO_RELIGION);
 #endif
 
@@ -2396,7 +2396,7 @@ int CvLuaGame::lGetAvailableEnhancerBeliefs(lua_State* L)
 int CvLuaGame::lGetAvailableBonusBeliefs(lua_State* L)
 {
 #if defined(MOD_EVENTS_ACQUIRE_BELIEFS)
-	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, NO_PLAYER);
+	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, GC.getGame().getActivePlayer());
 	ReligionTypes eReligion = (ReligionTypes)luaL_optint(L, 2, NO_RELIGION);
 #endif
 
@@ -2423,7 +2423,7 @@ int CvLuaGame::lGetAvailableBonusBeliefs(lua_State* L)
 int CvLuaGame::lGetAvailableReformationBeliefs(lua_State* L)
 {
 #if defined(MOD_EVENTS_ACQUIRE_BELIEFS)
-	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, NO_PLAYER);
+	PlayerTypes ePlayer = (PlayerTypes)luaL_optint(L, 1, GC.getGame().getActivePlayer());
 	ReligionTypes eReligion = (ReligionTypes)luaL_optint(L, 2, NO_RELIGION);
 #endif
 
