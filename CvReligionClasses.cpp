@@ -3366,9 +3366,9 @@ int CvPlayerReligions::GetNumForeignFollowers(bool bAtPeace) const
 // CvCityReligions
 //=====================================
 /// Constructor
-CvCityReligions::CvCityReligions(void):
-	m_bHasPaidAdoptionBonus(false),
-	m_iReligiousPressureModifier(0)
+CvCityReligions::CvCityReligions(void) : m_pCity(NULL),
+										 m_bHasPaidAdoptionBonus(false),
+										 m_iReligiousPressureModifier(0)
 {
 	m_ReligionStatus.clear();
 }
@@ -3693,6 +3693,9 @@ ReligionTypes CvCityReligions::GetSecondaryReligion()
 /// Is there a pantheon belief in the secondary religion here?
 BeliefTypes CvCityReligions::GetSecondaryReligionPantheonBelief()
 {
+	if (m_pCity == NULL)
+		return NO_BELIEF;
+		
 	BeliefTypes eRtnValue = NO_BELIEF;
 
 	// Check for the policy that allows a secondary religion to be active
@@ -3935,7 +3938,16 @@ void CvCityReligions::ConvertOnFounding(ReligionTypes eReligion)
 	}
 
 	int iPressure = GC.getRELIGION_INITIAL_FOUNDING_CITY_PRESSURE() * m_pCity->getPopulation();
-	m_ReligionStatus.push_back(CvReligionInCity(eReligion, false, 0, iPressure));
+	// Reuse an existing entry so one religion never appears twice
+	for(it = m_ReligionStatus.begin(); it != m_ReligionStatus.end(); it++)
+	{
+		if(it->m_eReligion == eReligion)
+			break;
+	}
+	if(it != m_ReligionStatus.end())
+		it->m_iPressure = iPressure;
+	else
+		m_ReligionStatus.push_back(CvReligionInCity(eReligion, false, 0, iPressure));
 
 	RecomputeFollowers(FOLLOWER_CHANGE_RELIGION_FOUNDED, eOldMajorityReligion, m_pCity->getOwner());
 }
@@ -3960,7 +3972,8 @@ static void ApplyHalfConversion(ReligionInCityList& kList, ReligionTypes eReligi
 	if(iTarget <= 0 || iTarget >= iPopulation)
 		return;
 
-	int iNewPressure = (int)(iOtherPressure * iTarget / (iPopulation - iTarget));
+	__int64 iScaled = iOtherPressure * iTarget / (iPopulation - iTarget);
+	int iNewPressure = iScaled > 100000000 ? 100000000 : (int)iScaled;	// keep the summed total inside an int
 
 	if(itOurs == kList.end())
 		kList.push_back(CvReligionInCity(eReligion, false, 0, iNewPressure));
@@ -4375,6 +4388,8 @@ void CvCityReligions::RecomputeFollowers(CvReligiousFollowChangeReason eReason, 
 	}
 
 	iPressurePerFollower = iTotalPressure / iUnassignedFollowers;
+	if (iPressurePerFollower < 1)
+		iPressurePerFollower = 1;	// total pressure below population would divide by zero
 
 	// Loop through each religion
 	for(it = m_ReligionStatus.begin(); it != m_ReligionStatus.end(); it++)
@@ -4439,6 +4454,8 @@ void CvCityReligions::SimulateFollowers()
 	}
 
 	iPressurePerFollower = iTotalPressure / iUnassignedFollowers;
+	if (iPressurePerFollower < 1)
+		iPressurePerFollower = 1;	// total pressure below population would divide by zero
 
 	// Loop through each religion
 	for(it = m_SimulatedStatus.begin(); it != m_SimulatedStatus.end(); it++)

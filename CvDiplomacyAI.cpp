@@ -1435,6 +1435,8 @@ void CvDiplomacyAI::Read(FDataStream& kStream)
 	{
 		int iNumLaunches = 0;
 		kStream >> iNumLaunches;
+		if (iNumLaunches < 0 || iNumLaunches > 10000)
+			iNumLaunches = 0;	// damaged save: don't allocate on a garbage count
 		for (int i = 0; i < iNumLaunches; i++)
 		{
 			int iTurn = 0;
@@ -26251,7 +26253,7 @@ void CvDiplomacyAI::StartNukeOutrage()
 
 int CvDiplomacyAI::GetNukeOutrageScore(PlayerTypes ePlayer)
 {
-	if (GET_PLAYER(ePlayer).getTeam() == GetPlayer()->getTeam())
+	if (ePlayer < 0 || ePlayer >= MAX_MAJOR_CIVS || GET_PLAYER(ePlayer).getTeam() == GetPlayer()->getTeam())
 		return 0;
 
 	const std::vector<int>& aiTurns = GET_PLAYER(ePlayer).GetDiplomacyAI()->m_aiNukeLaunchTurns;

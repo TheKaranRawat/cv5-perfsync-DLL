@@ -90,8 +90,20 @@ namespace
 		return s.size() >= n && _stricmp(s.c_str() + s.size() - n, suffix) == 0;
 	}
 
+	// Junction or symlink: deleting "through" one would wipe files outside the pack
+	bool IsLink(const Str &p)
+	{
+		DWORD a = GetFileAttributesA(p.c_str());
+		return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+	}
+
+	// Stops a looping junction from overflowing the stack
+	const size_t MAX_SOURCE_PATH = 1024;
+
 	bool DeleteTree(const Str &dir)
 	{
+		if (IsLink(dir))
+			return RemoveDirectoryA(dir.c_str()) != 0; // removes the link only
 		std::vector<Entry> v = List(dir);
 		for (size_t i = 0; i < v.size(); ++i)
 		{
@@ -267,6 +279,11 @@ namespace
 	// The source mod in MODS is left as it is.
 	void MoveDllFolder(const Str &from, const Str &to, const Str &modsDst, bool top, CopyState &st)
 	{
+		if (from.size() > MAX_SOURCE_PATH)
+		{
+			++st.failed;
+			return;
+		}
 		std::vector<Entry> v = List(from);
 		for (size_t i = 0; i < v.size(); ++i)
 		{
@@ -303,6 +320,11 @@ namespace
 
 	void CopyTree(const Str &from, const Str &to, CopyState &st)
 	{
+		if (from.size() > MAX_SOURCE_PATH)
+		{
+			++st.failed;
+			return;
+		}
 		std::vector<Entry> v = List(from);
 		bool hasDll = false;
 		for (size_t i = 0; i < v.size(); ++i)
@@ -370,7 +392,11 @@ namespace
 		for (size_t a = 0, b; (b = banned.find('|', a)) != Str::npos; a = b + 1)
 			st.banned.push_back(banned.substr(a, b - a));
 
-		Str dst = PackPath("Mods\\" + name + " (v " + version + ")");
+		Str folderVersion = version;
+		for (size_t i = 0; i < folderVersion.size(); ++i)
+			if (strchr("\\/:*?\"<>|", folderVersion[i]))
+				folderVersion[i] = '_';
+		Str dst = PackPath("Mods\\" + name + " (v " + folderVersion + ")");
 		if (!MakeDir(dst))
 			return 0;
 		CopyTree(src, dst, st);
@@ -404,6 +430,12 @@ namespace
 		return ok;
 	}
 
+	// Same rule DeletePackFile uses, for the other Lua-supplied file names
+	bool SafeRel(const Str &rel)
+	{
+		return !rel.empty() && rel.find("..") == Str::npos;
+	}
+
 	// Lua bindings (called as Game.X(...), so arguments start at 1)
 	Str Arg(lua_State *L, int i)
 	{
@@ -428,7 +460,7 @@ namespace
 	int lWriteMPMP(lua_State *L)
 	{
 		const char *text = lua_tostring(L, 2);
-		bool ok = text && WriteText(PackPath("Override\\" + Arg(L, 1)), text, lua_toboolean(L, 3) != 0);
+		bool ok = text && SafeRel(Arg(L, 1)) && WriteText(PackPath("Override\\" + Arg(L, 1)), text, lua_toboolean(L, 3) != 0);
 		lua_pushboolean(L, ok);
 		return 1;
 	}
@@ -439,15 +471,33 @@ namespace
 	}
 	int lAddUIAddinToMPMP(lua_State *L)
 	{
-		lua_pushboolean(L, AddAddin(Arg(L, 1), Arg(L, 2)));
+		lua_pushboolean(L, SafeRel(Arg(L, 1)) && AddAddin(Arg(L, 1), Arg(L, 2)));
 		return 1;
+	}
+
+	// An exception (e.g. out of memory in this 32-bit process) must not unwind into Lua
+	template <lua_CFunction F>
+	int Guarded(lua_State *L)
+	{
+		try
+		{
+			return F(L);
+		}
+		catch (const std::exception &)
+		{
+			if (F == lCopyModDataToMPMP)
+				lua_pushinteger(L, 0);
+			else
+				lua_pushboolean(L, 0);
+			return 1;
+		}
 	}
 }
 
 void MPMP::RegisterLua(lua_State *L)
 {
 #define MPMP_METHOD(n)            \
-	lua_pushcclosure(L, l##n, 0); \
+	lua_pushcclosure(L, Guarded<l##n>, 0); \
 	lua_setfield(L, -2, #n)
 	MPMP_METHOD(DeleteMPMP);
 	MPMP_METHOD(CreateMPMP);

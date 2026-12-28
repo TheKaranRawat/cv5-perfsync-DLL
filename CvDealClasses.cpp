@@ -317,7 +317,8 @@ bool CvDeal::IsPossibleToTradeItem(PlayerTypes ePlayer, PlayerTypes eToPlayer, T
 	CvTeam* pToTeam = &GET_TEAM(eToTeam);
 
 	// Denouncement embargo: no new deals in either direction (peace talks still allowed)
-	if(eFromTeam != eToTeam && !pFromTeam->isAtWar(eToTeam))
+	// Denouncement arrays only cover major civs: a city-state index would read past the end
+	if(eFromTeam != eToTeam && !pFromTeam->isAtWar(eToTeam) && ePlayer < MAX_MAJOR_CIVS && eToPlayer < MAX_MAJOR_CIVS)
 	{
 		if(pFromPlayer->GetDiplomacyAI()->IsDenouncedPlayer(eToPlayer) || pToPlayer->GetDiplomacyAI()->IsDenouncedPlayer(ePlayer))
 			return false;

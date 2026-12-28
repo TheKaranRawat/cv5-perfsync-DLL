@@ -574,7 +574,7 @@ void CvDiplomacyRequests::SendRequest(PlayerTypes eFromPlayer, PlayerTypes eToPl
 {
 #if defined(MOD_API_PLAYER_LOGS)
 	// Single player: AI greetings become a notification, even during the human's turn
-	if (eDiploMessage == DIPLO_MESSAGE_INTRO && !GC.getGame().isGameMultiPlayer())
+	if (eDiploMessage == DIPLO_MESSAGE_INTRO && !GC.getGame().isGameMultiPlayer() && GET_PLAYER(eToPlayer).isHuman())
 	{
 		CvDiplomacyRequests *pkGreetRequests = GET_PLAYER(eToPlayer).GetDiplomacyRequests();
 		if (pkGreetRequests)
