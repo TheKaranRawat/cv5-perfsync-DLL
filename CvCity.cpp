@@ -850,7 +850,9 @@ void CvCity::uninit()
 // FUNCTION: reset()
 // Initializes data members that are serialized.
 void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructorCall)
-{
+{	
+	m_bFullyReset = false;
+
 	VALIDATE_OBJECT
 	m_syncArchive.reset();
 
@@ -1234,6 +1236,9 @@ void CvCity::reset(int iID, PlayerTypes eOwner, int iX, int iY, bool bConstructo
 		}
 #endif
 	}
+
+	m_bFullyReset = !bConstructorCall;
+	
 }
 
 

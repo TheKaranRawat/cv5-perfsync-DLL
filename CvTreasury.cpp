@@ -1,5 +1,5 @@
 /*	-------------------------------------------------------------------------------------------------------
-	© 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
+	ï¿½ 1991-2012 Take-Two Interactive Software and its subsidiaries.  Developed by Firaxis Games.  
 	Sid Meier's Civilization V, Civ, Civilization, 2K Games, Firaxis Games, Take-Two Interactive Software 
 	and their respective logos are all trademarks of Take-Two interactive Software, Inc.  
 	All other marks and trademarks are the property of their respective owners.  
@@ -195,15 +195,19 @@ int CvTreasury::GetGoldFromCities() const
 }
 
 // Gold from Cities times 100
+// Gold from Cities times 100
 int CvTreasury::GetGoldFromCitiesTimes100(bool bExcludeTradeRoutes) const
 {
 	int iGold = 0;
 
-	CvCity* pLoopCity;
+	CvCity *pLoopCity;
 
 	int iLoop;
-	for(pLoopCity = m_pPlayer->firstCity(&iLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iLoop))
+	for (pLoopCity = m_pPlayer->firstCity(&iLoop); pLoopCity != NULL; pLoopCity = m_pPlayer->nextCity(&iLoop))
 	{
+		if (!pLoopCity->IsFullyReset())
+			continue;
+
 		iGold += pLoopCity->getYieldRateTimes100(YIELD_GOLD, bExcludeTradeRoutes);
 	}
 
